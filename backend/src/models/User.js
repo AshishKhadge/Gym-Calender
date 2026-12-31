@@ -21,13 +21,16 @@ const userSchema = new mongoose.Schema(
       minlength: [2, "Name must be at least 2 characters"],
       maxlength: [60, "Name cannot exceed 60 characters"],
     },
-    email: {
+    mobileNumber: {
       type: String,
       required: true,
       unique: true,
-      lowercase: true,
       trim: true,
-      match: [/^\S+@\S+\.\S+$/, "Please enter a valid email address"],
+      match: [/^\+[1-9]\d{7,14}$/, "Please enter a valid mobile number with country code"],
+    },
+    isPhoneVerified: {
+      type: Boolean,
+      default: true,
     },
     passwordHash: {
       type: String,

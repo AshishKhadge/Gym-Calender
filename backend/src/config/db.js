@@ -4,17 +4,30 @@ import mongoose from "mongoose";
 let cachedPromise = null;
 let indexesEnsured = false;
 
-const ensureWorkoutIndexes = async (connection) => {
+const ensureIndexes = async (connection) => {
   if (indexesEnsured) return;
   try {
-    const collection = connection.db.collection("workouts");
-    const indexes = await collection.indexes().catch(() => []);
-    const legacyDateIndex = indexes.find((idx) => idx.name === "date_1" && idx.unique);
+    const workoutsCol = connection.db.collection("workouts");
+    const workoutIndexes = await workoutsCol.indexes().catch(() => []);
+    const legacyDateIndex = workoutIndexes.find(
+      (idx) => idx.name === "date_1" && idx.unique
+    );
     if (legacyDateIndex) {
-      await collection.dropIndex("date_1");
+      await workoutsCol.dropIndex("date_1");
       console.log("Dropped legacy unique date_1 index on workouts collection.");
     }
-    await collection.createIndex({ userId: 1, date: 1 }, { unique: true });
+    await workoutsCol.createIndex({ userId: 1, date: 1 }, { unique: true });
+
+    const usersCol = connection.db.collection("users");
+    const userIndexes = await usersCol.indexes().catch(() => []);
+    const legacyEmailIndex = userIndexes.find(
+      (idx) => idx.name === "email_1" && idx.unique
+    );
+    if (legacyEmailIndex) {
+      await usersCol.dropIndex("email_1");
+      console.log("Dropped legacy unique email_1 index on users collection.");
+    }
+
     indexesEnsured = true;
   } catch (err) {
     console.warn("Index check warning:", err.message);
@@ -23,7 +36,7 @@ const ensureWorkoutIndexes = async (connection) => {
 
 export const connectDB = async () => {
   if (mongoose.connection.readyState === 1) {
-    await ensureWorkoutIndexes(mongoose.connection);
+    await ensureIndexes(mongoose.connection);
     return mongoose.connection;
   }
 
@@ -47,8 +60,10 @@ export const connectDB = async () => {
         serverSelectionTimeoutMS: 10000,
       })
       .then(async (conn) => {
-        console.log(`MongoDB connected: ${conn.connection.host}/${conn.connection.name}`);
-        await ensureWorkoutIndexes(conn.connection);
+        console.log(
+          `MongoDB connected: ${conn.connection.host}/${conn.connection.name}`
+        );
+        await ensureIndexes(conn.connection);
         return conn.connection;
       })
       .catch((error) => {

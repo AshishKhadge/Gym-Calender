@@ -47,19 +47,49 @@ apiClient.interceptors.request.use((config) => {
   return config;
 });
 
-export const registerUser = async ({ name, email, password }) => {
-  const { data } = await apiClient.post("/auth/register", {
+export const sendRegisterOtp = async ({ name, mobileNumber, password }) => {
+  const { data } = await apiClient.post("/auth/register/send-otp", {
     name,
-    email,
+    mobileNumber,
     password,
   });
   return data;
 };
 
-export const loginUser = async ({ email, password }) => {
-  const { data } = await apiClient.post("/auth/login", {
-    email,
+export const verifyRegisterOtp = async ({
+  name,
+  mobileNumber,
+  password,
+  otp,
+}) => {
+  const { data } = await apiClient.post("/auth/register/verify-otp", {
+    name,
+    mobileNumber,
     password,
+    otp,
+  });
+  return data;
+};
+
+export const loginUser = async ({ mobileNumber, password }) => {
+  const { data } = await apiClient.post("/auth/login", {
+    mobileNumber,
+    password,
+  });
+  return data;
+};
+
+export const verifyLoginOtp = async ({ challengeToken, otp }) => {
+  const { data } = await apiClient.post("/auth/login/verify-otp", {
+    challengeToken,
+    otp,
+  });
+  return data;
+};
+
+export const resendLoginOtp = async ({ challengeToken }) => {
+  const { data } = await apiClient.post("/auth/login/resend-otp", {
+    challengeToken,
   });
   return data;
 };
