@@ -47,10 +47,16 @@ apiClient.interceptors.request.use((config) => {
   return config;
 });
 
-export const sendRegisterOtp = async ({ name, mobileNumber, password }) => {
+export const sendRegisterOtp = async ({
+  name,
+  mobileNumber,
+  email,
+  password,
+}) => {
   const { data } = await apiClient.post("/auth/register/send-otp", {
     name,
     mobileNumber,
+    email,
     password,
   });
   return data;
@@ -59,12 +65,14 @@ export const sendRegisterOtp = async ({ name, mobileNumber, password }) => {
 export const verifyRegisterOtp = async ({
   name,
   mobileNumber,
+  email,
   password,
   otp,
 }) => {
   const { data } = await apiClient.post("/auth/register/verify-otp", {
     name,
     mobileNumber,
+    email,
     password,
     otp,
   });

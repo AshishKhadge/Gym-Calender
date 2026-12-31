@@ -7,23 +7,20 @@ const otpCodeSchema = new mongoose.Schema(
       required: true,
       trim: true,
     },
+    email: {
+      type: String,
+      required: true,
+      lowercase: true,
+      trim: true,
+    },
     purpose: {
       type: String,
       enum: ["register", "login"],
       required: true,
     },
-    provider: {
-      type: String,
-      enum: ["sinch", "dev"],
-      default: "dev",
-    },
-    sinchVerificationId: {
-      type: String,
-      default: null,
-    },
     codeHash: {
       type: String,
-      default: null,
+      required: true,
     },
     attempts: {
       type: Number,

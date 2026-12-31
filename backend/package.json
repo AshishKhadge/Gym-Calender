@@ -9,13 +9,13 @@
     "start": "node src/server.js"
   },
   "dependencies": {
-    "@sinch/sdk-core": "^1.10.0",
     "bcryptjs": "^3.0.3",
     "cors": "^2.8.5",
     "dotenv": "^16.4.7",
     "express": "^4.21.2",
     "jsonwebtoken": "^9.0.3",
-    "mongoose": "^8.10.1"
+    "mongoose": "^8.10.1",
+    "nodemailer": "^11.4.1"
   },
   "devDependencies": {
     "nodemon": "^3.1.9"

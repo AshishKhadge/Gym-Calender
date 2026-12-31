@@ -8,12 +8,10 @@ import {
   verifyLoginChallengeToken,
 } from "../middleware/authMiddleware.js";
 import {
-  hasSinchVerificationCredentials,
-  maskMobileNumber,
+  maskEmailAddress,
   normalizeMobileNumber,
-  reportSinchSmsVerification,
-  startSinchSmsVerification,
-} from "../utils/smsService.js";
+  sendOtpEmail,
+} from "../utils/otpService.js";
 import {
   DEFAULT_EXERCISE_CATALOG,
   sanitizeExerciseCatalog,
@@ -26,53 +24,24 @@ const formatUserResponse = (user) => ({
   id: String(user._id),
   name: user.name,
   mobileNumber: user.mobileNumber,
-  isPhoneVerified: Boolean(user.isPhoneVerified),
+  email: user.email,
+  isVerified: Boolean(user.isVerified),
   exerciseCatalog:
     Array.isArray(user.exerciseCatalog) && user.exerciseCatalog.length > 0
       ? user.exerciseCatalog
       : DEFAULT_EXERCISE_CATALOG,
 });
 
-const issueAndStoreOtp = async ({ mobileNumber, purpose }) => {
-  const expiresAt = new Date(Date.now() + OTP_TTL_MS);
-
-  if (hasSinchVerificationCredentials()) {
-    const { verificationId } = await startSinchSmsVerification(mobileNumber);
-
-    await OtpCode.findOneAndUpdate(
-      { mobileNumber, purpose },
-      {
-        $set: {
-          provider: "sinch",
-          sinchVerificationId: verificationId,
-          codeHash: null,
-          attempts: 0,
-          expiresAt,
-        },
-      },
-      { upsert: true, new: true }
-    );
-
-    return { deliveredVia: "sinch" };
-  }
-
-  if (process.env.NODE_ENV === "production") {
-    const err = new Error(
-      "Sinch Verification is not configured. Set SINCH_APPLICATION_KEY and SINCH_APPLICATION_SECRET."
-    );
-    err.statusCode = 503;
-    throw err;
-  }
-
+const issueAndStoreOtp = async ({ mobileNumber, email, purpose }) => {
   const otp = String(crypto.randomInt(100000, 1000000));
   const codeHash = await bcrypt.hash(otp, 8);
+  const expiresAt = new Date(Date.now() + OTP_TTL_MS);
 
   await OtpCode.findOneAndUpdate(
     { mobileNumber, purpose },
     {
       $set: {
-        provider: "dev",
-        sinchVerificationId: null,
+        email,
         codeHash,
         attempts: 0,
         expiresAt,
@@ -81,18 +50,13 @@ const issueAndStoreOtp = async ({ mobileNumber, purpose }) => {
     { upsert: true, new: true }
   );
 
-  console.log(`[DEV OTP] (${purpose}) ${mobileNumber} => ${otp}`);
-  return { deliveredVia: "dev", devOtp: otp };
+  return sendOtpEmail({ email, mobileNumber, otp, purpose });
 };
 
 const verifyStoredOtp = async ({ mobileNumber, purpose, rawOtp }) => {
   const cleanOtp = String(rawOtp ?? "").replace(/\D/g, "");
-  if (!/^\d{4,8}$/.test(cleanOtp)) {
-    return {
-      ok: false,
-      status: 400,
-      error: "Please enter a valid 4 to 8 digit OTP code.",
-    };
+  if (!/^\d{6}$/.test(cleanOtp)) {
+    return { ok: false, status: 400, error: "Please enter a valid 6-digit OTP." };
   }
 
   const record = await OtpCode.findOne({ mobileNumber, purpose });
@@ -122,50 +86,6 @@ const verifyStoredOtp = async ({ mobileNumber, purpose, rawOtp }) => {
     };
   }
 
-  if (record.provider === "sinch" && record.sinchVerificationId) {
-    const result = await reportSinchSmsVerification({
-      verificationId: record.sinchVerificationId,
-      code: cleanOtp,
-    });
-
-    if (result.verified) {
-      await OtpCode.deleteOne({ _id: record._id });
-      return { ok: true };
-    }
-
-    if (
-      result.reason === "Expired" ||
-      result.status === "ABORTED" ||
-      result.status === "DENIED" ||
-      result.status === "ERROR"
-    ) {
-      await OtpCode.deleteOne({ _id: record._id });
-      return {
-        ok: false,
-        status: 400,
-        error: result.reason
-          ? `Verification failed (${result.reason}). Please request a new OTP.`
-          : "Verification expired or failed. Please request a new OTP.",
-      };
-    }
-
-    await OtpCode.updateOne({ _id: record._id }, { $inc: { attempts: 1 } });
-    return {
-      ok: false,
-      status: 400,
-      error: "Invalid OTP code. Please try again.",
-    };
-  }
-
-  if (!record.codeHash) {
-    await OtpCode.deleteOne({ _id: record._id });
-    return {
-      ok: false,
-      status: 400,
-      error: "OTP session invalid. Please request a new OTP.",
-    };
-  }
-
   const isMatch = await bcrypt.compare(cleanOtp, record.codeHash);
   if (!isMatch) {
     await OtpCode.updateOne({ _id: record._id }, { $inc: { attempts: 1 } });
@@ -178,13 +98,19 @@ const verifyStoredOtp = async ({ mobileNumber, purpose, rawOtp }) => {
 
 /**
  * POST /api/auth/register/send-otp
- * Validates registration fields and sends an SMS OTP to the mobile number via Sinch.
+ * Validates registration fields and sends a free 6-digit OTP to the user's email.
  */
 export const sendRegisterOtp = async (req, res, next) => {
   try {
-    const { name = "", mobileNumber = "", password = "" } = req.body ?? {};
+    const {
+      name = "",
+      mobileNumber = "",
+      email = "",
+      password = "",
+    } = req.body ?? {};
     const cleanName = String(name).trim();
     const normalizedPhone = normalizeMobileNumber(mobileNumber);
+    const cleanEmail = String(email).trim().toLowerCase();
     const rawPassword = String(password);
 
     if (cleanName.length < 2) {
@@ -201,6 +127,13 @@ export const sendRegisterOtp = async (req, res, next) => {
       });
     }
 
+    if (!/^\S+@\S+\.\S+$/.test(cleanEmail)) {
+      return res.status(400).json({
+        success: false,
+        error: "Please enter a valid email address for OTP verification.",
+      });
+    }
+
     if (rawPassword.length < 6) {
       return res.status(400).json({
         success: false,
@@ -208,23 +141,32 @@ export const sendRegisterOtp = async (req, res, next) => {
       });
     }
 
-    const existing = await User.findOne({ mobileNumber: normalizedPhone }).lean();
-    if (existing) {
+    const existingPhone = await User.findOne({ mobileNumber: normalizedPhone }).lean();
+    if (existingPhone) {
       return res.status(409).json({
         success: false,
         error: "An account with this mobile number already exists.",
       });
     }
 
+    const existingEmail = await User.findOne({ email: cleanEmail }).lean();
+    if (existingEmail) {
+      return res.status(409).json({
+        success: false,
+        error: "An account with this email address already exists.",
+      });
+    }
+
     const delivery = await issueAndStoreOtp({
       mobileNumber: normalizedPhone,
+      email: cleanEmail,
       purpose: "register",
     });
 
     return res.status(200).json({
       success: true,
       mobileNumber: normalizedPhone,
-      maskedMobile: maskMobileNumber(normalizedPhone),
+      maskedEmail: maskEmailAddress(cleanEmail),
       expiresInSeconds: OTP_TTL_MS / 1000,
       ...delivery,
     });
@@ -242,11 +184,13 @@ export const verifyRegisterOtp = async (req, res, next) => {
     const {
       name = "",
       mobileNumber = "",
+      email = "",
       password = "",
       otp = "",
     } = req.body ?? {};
     const cleanName = String(name).trim();
     const normalizedPhone = normalizeMobileNumber(mobileNumber);
+    const cleanEmail = String(email).trim().toLowerCase();
     const rawPassword = String(password);
 
     if (cleanName.length < 2) {
@@ -263,6 +207,13 @@ export const verifyRegisterOtp = async (req, res, next) => {
       });
     }
 
+    if (!/^\S+@\S+\.\S+$/.test(cleanEmail)) {
+      return res.status(400).json({
+        success: false,
+        error: "Please enter a valid email address.",
+      });
+    }
+
     if (rawPassword.length < 6) {
       return res.status(400).json({
         success: false,
@@ -270,11 +221,19 @@ export const verifyRegisterOtp = async (req, res, next) => {
       });
     }
 
-    const existing = await User.findOne({ mobileNumber: normalizedPhone }).lean();
-    if (existing) {
+    const existingPhone = await User.findOne({ mobileNumber: normalizedPhone }).lean();
+    if (existingPhone) {
       return res.status(409).json({
         success: false,
         error: "An account with this mobile number already exists.",
+      });
+    }
+
+    const existingEmail = await User.findOne({ email: cleanEmail }).lean();
+    if (existingEmail) {
+      return res.status(409).json({
+        success: false,
+        error: "An account with this email address already exists.",
       });
     }
 
@@ -295,7 +254,8 @@ export const verifyRegisterOtp = async (req, res, next) => {
     const user = await User.create({
       name: cleanName,
       mobileNumber: normalizedPhone,
-      isPhoneVerified: true,
+      email: cleanEmail,
+      isVerified: true,
       passwordHash,
       exerciseCatalog: DEFAULT_EXERCISE_CATALOG.map((item) => ({ ...item })),
     });
@@ -311,7 +271,7 @@ export const verifyRegisterOtp = async (req, res, next) => {
     if (error?.code === 11000) {
       return res.status(409).json({
         success: false,
-        error: "An account with this mobile number already exists.",
+        error: "An account with this mobile number or email already exists.",
       });
     }
     return next(error);
@@ -320,7 +280,7 @@ export const verifyRegisterOtp = async (req, res, next) => {
 
 /**
  * POST /api/auth/login
- * Verifies mobile number + password, then dispatches an SMS OTP via Sinch for after-login verification.
+ * Verifies mobile number + password, then dispatches a free 6-digit email OTP for after-login verification.
  */
 export const loginUser = async (req, res, next) => {
   try {
@@ -353,6 +313,7 @@ export const loginUser = async (req, res, next) => {
 
     const delivery = await issueAndStoreOtp({
       mobileNumber: user.mobileNumber,
+      email: user.email,
       purpose: "login",
     });
 
@@ -363,7 +324,7 @@ export const loginUser = async (req, res, next) => {
       requiresOtp: true,
       challengeToken,
       mobileNumber: user.mobileNumber,
-      maskedMobile: maskMobileNumber(user.mobileNumber),
+      maskedEmail: maskEmailAddress(user.email),
       expiresInSeconds: OTP_TTL_MS / 1000,
       ...delivery,
     });
@@ -425,7 +386,7 @@ export const verifyLoginOtp = async (req, res, next) => {
 
 /**
  * POST /api/auth/login/resend-otp
- * Re-sends the after-login OTP for an active login challenge.
+ * Re-sends the after-login email OTP for an active login challenge.
  */
 export const resendLoginOtp = async (req, res, next) => {
   try {
@@ -451,12 +412,13 @@ export const resendLoginOtp = async (req, res, next) => {
 
     const delivery = await issueAndStoreOtp({
       mobileNumber: user.mobileNumber,
+      email: user.email,
       purpose: "login",
     });
 
     return res.status(200).json({
       success: true,
-      maskedMobile: maskMobileNumber(user.mobileNumber),
+      maskedEmail: maskEmailAddress(user.email),
       expiresInSeconds: OTP_TTL_MS / 1000,
       ...delivery,
     });

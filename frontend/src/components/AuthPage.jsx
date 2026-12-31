@@ -8,6 +8,7 @@ import {
   FiEye,
   FiEyeOff,
   FiLock,
+  FiMail,
   FiPhone,
   FiRefreshCw,
   FiShield,
@@ -38,12 +39,13 @@ export default function AuthPage({ onAuthSuccess }) {
   const [name, setName] = useState("");
   const [countryCode, setCountryCode] = useState("+91");
   const [phoneDigits, setPhoneDigits] = useState("");
+  const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
 
   const [otp, setOtp] = useState("");
   const [challengeToken, setChallengeToken] = useState("");
-  const [maskedMobile, setMaskedMobile] = useState("");
+  const [maskedTarget, setMaskedTarget] = useState("");
   const [devOtpHint, setDevOtpHint] = useState("");
   const [resendCooldown, setResendCooldown] = useState(0);
 
@@ -67,7 +69,7 @@ export default function AuthPage({ onAuthSuccess }) {
     setStep("credentials");
     setOtp("");
     setChallengeToken("");
-    setMaskedMobile("");
+    setMaskedTarget("");
     setDevOtpHint("");
     setResendCooldown(0);
     setError("");
@@ -77,6 +79,7 @@ export default function AuthPage({ onAuthSuccess }) {
     setStep("credentials");
     setOtp("");
     setChallengeToken("");
+    setMaskedTarget("");
     setDevOtpHint("");
     setResendCooldown(0);
     setError("");
@@ -100,9 +103,10 @@ export default function AuthPage({ onAuthSuccess }) {
         const res = await sendRegisterOtp({
           name,
           mobileNumber: fullMobileNumber,
+          email,
           password,
         });
-        setMaskedMobile(res.maskedMobile || fullMobileNumber);
+        setMaskedTarget(res.maskedEmail || email);
         setDevOtpHint(res.devOtp || "");
         setOtp("");
         setStep("otp");
@@ -113,7 +117,7 @@ export default function AuthPage({ onAuthSuccess }) {
           password,
         });
         setChallengeToken(res.challengeToken);
-        setMaskedMobile(res.maskedMobile || fullMobileNumber);
+        setMaskedTarget(res.maskedEmail || "your registered email");
         setDevOtpHint(res.devOtp || "");
         setOtp("");
         setStep("otp");
@@ -135,8 +139,8 @@ export default function AuthPage({ onAuthSuccess }) {
     if (isSubmitting) return;
 
     const cleanOtp = otp.replace(/\D/g, "");
-    if (cleanOtp.length < 4 || cleanOtp.length > 8) {
-      setError("Please enter the verification OTP code.");
+    if (cleanOtp.length !== 6) {
+      setError("Please enter the 6-digit OTP code.");
       return;
     }
 
@@ -148,6 +152,7 @@ export default function AuthPage({ onAuthSuccess }) {
         ? await verifyRegisterOtp({
             name,
             mobileNumber: fullMobileNumber,
+            email,
             password,
             otp: cleanOtp,
           })
@@ -179,6 +184,7 @@ export default function AuthPage({ onAuthSuccess }) {
         ? await sendRegisterOtp({
             name,
             mobileNumber: fullMobileNumber,
+            email,
             password,
           })
         : await resendLoginOtp({ challengeToken });
@@ -289,27 +295,51 @@ export default function AuthPage({ onAuthSuccess }) {
                     initial={{ opacity: 0, height: 0 }}
                     animate={{ opacity: 1, height: "auto" }}
                     exit={{ opacity: 0, height: 0 }}
-                    className="overflow-hidden"
+                    className="space-y-4 overflow-hidden"
                   >
-                    <label
-                      htmlFor="auth-name"
-                      className="mb-1.5 block text-xs font-semibold text-[#2b6777]"
-                    >
-                      Full Name
-                    </label>
-                    <div className="relative">
-                      <FiUser className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[#52ab98]" />
-                      <input
-                        id="auth-name"
-                        type="text"
-                        required={isRegister}
-                        minLength={2}
-                        maxLength={60}
-                        value={name}
-                        onChange={(e) => setName(e.target.value)}
-                        placeholder="Ashish Khadge"
-                        className="w-full rounded-2xl border border-[#c8d8e4] bg-[#f2f2f2] py-2.5 pl-10 pr-3.5 text-base text-[#2b6777] placeholder-[#94A3B8] transition-colors focus:border-[#52ab98] focus:bg-[#ffffff] focus:outline-none sm:text-sm"
-                      />
+                    <div>
+                      <label
+                        htmlFor="auth-name"
+                        className="mb-1.5 block text-xs font-semibold text-[#2b6777]"
+                      >
+                        Full Name
+                      </label>
+                      <div className="relative">
+                        <FiUser className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[#52ab98]" />
+                        <input
+                          id="auth-name"
+                          type="text"
+                          required={isRegister}
+                          minLength={2}
+                          maxLength={60}
+                          value={name}
+                          onChange={(e) => setName(e.target.value)}
+                          placeholder="Ashish Khadge"
+                          className="w-full rounded-2xl border border-[#c8d8e4] bg-[#f2f2f2] py-2.5 pl-10 pr-3.5 text-base text-[#2b6777] placeholder-[#94A3B8] transition-colors focus:border-[#52ab98] focus:bg-[#ffffff] focus:outline-none sm:text-sm"
+                        />
+                      </div>
+                    </div>
+
+                    <div>
+                      <label
+                        htmlFor="auth-email"
+                        className="mb-1.5 block text-xs font-semibold text-[#2b6777]"
+                      >
+                        Email Address (for free OTP delivery)
+                      </label>
+                      <div className="relative">
+                        <FiMail className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[#52ab98]" />
+                        <input
+                          id="auth-email"
+                          type="email"
+                          required={isRegister}
+                          autoComplete="email"
+                          value={email}
+                          onChange={(e) => setEmail(e.target.value)}
+                          placeholder="you@gmail.com"
+                          className="w-full rounded-2xl border border-[#c8d8e4] bg-[#f2f2f2] py-2.5 pl-10 pr-3.5 text-base text-[#2b6777] placeholder-[#94A3B8] transition-colors focus:border-[#52ab98] focus:bg-[#ffffff] focus:outline-none sm:text-sm"
+                        />
+                      </div>
                     </div>
                   </motion.div>
                 )}
@@ -402,7 +432,7 @@ export default function AuthPage({ onAuthSuccess }) {
                   {isSubmitting
                     ? "Sending OTP..."
                     : isRegister
-                      ? "Send Registration OTP"
+                      ? "Send Verification OTP"
                       : "Sign In & Send OTP"}
                 </span>
                 {!isSubmitting && <FiArrowRight className="h-4 w-4" />}
@@ -415,22 +445,22 @@ export default function AuthPage({ onAuthSuccess }) {
                   <FiShield className="h-4 w-4 text-[#52ab98]" />
                   <span>
                     {isRegister
-                      ? "Verify Mobile Number to Register"
+                      ? "Verify Registration OTP"
                       : "After-Login OTP Verification"}
                   </span>
                 </div>
                 <p className="mt-1 text-xs text-[#2b6777]/80">
                   {isRegister
-                    ? "Enter the SMS OTP sent to "
-                    : "Credentials verified! Enter the SMS OTP sent to "}
-                  <strong className="font-mono-num">{maskedMobile}</strong>.
+                    ? "Enter the 6-digit OTP sent to "
+                    : "Credentials verified! Enter the 6-digit OTP sent to "}
+                  <strong className="font-mono-num">{maskedTarget}</strong>.
                 </p>
               </div>
 
               {devOtpHint && (
                 <div className="flex items-center justify-between gap-2 rounded-2xl border border-[#52ab98]/50 bg-[#52ab98]/10 px-3.5 py-2.5 text-xs text-[#2b6777]">
                   <span>
-                    Dev OTP (add Sinch keys for live SMS):{" "}
+                    Dev OTP (add Gmail/Resend keys to email):{" "}
                     <strong className="font-mono-num tracking-wider">
                       {devOtpHint}
                     </strong>
@@ -451,7 +481,7 @@ export default function AuthPage({ onAuthSuccess }) {
                     htmlFor="auth-otp"
                     className="text-xs font-semibold text-[#2b6777]"
                   >
-                    SMS OTP Code
+                    6-Digit OTP Code
                   </label>
                   <button
                     type="button"
@@ -471,14 +501,13 @@ export default function AuthPage({ onAuthSuccess }) {
                   type="text"
                   inputMode="numeric"
                   autoComplete="one-time-code"
-                  minLength={4}
-                  maxLength={8}
+                  maxLength={6}
                   required
                   value={otp}
                   onChange={(e) =>
-                    setOtp(e.target.value.replace(/\D/g, "").slice(0, 8))
+                    setOtp(e.target.value.replace(/\D/g, "").slice(0, 6))
                   }
-                  placeholder="Enter OTP code"
+                  placeholder="Enter 6-digit OTP"
                   className="font-mono-num w-full rounded-2xl border border-[#c8d8e4] bg-[#f2f2f2] py-3 text-center text-xl font-bold tracking-[0.35em] text-[#2b6777] placeholder:text-sm placeholder:tracking-normal placeholder:font-normal placeholder-[#94A3B8] focus:border-[#52ab98] focus:bg-[#ffffff] focus:outline-none"
                 />
               </div>
@@ -487,7 +516,7 @@ export default function AuthPage({ onAuthSuccess }) {
                 type="submit"
                 whileHover={{ scale: 1.01 }}
                 whileTap={{ scale: 0.98 }}
-                disabled={isSubmitting || otp.length < 4}
+                disabled={isSubmitting || otp.length !== 6}
                 className="inline-flex w-full cursor-pointer items-center justify-center gap-2 rounded-2xl bg-[#2b6777] px-5 py-3 text-sm font-bold text-[#ffffff] shadow-md shadow-[#2b6777]/25 transition-colors hover:bg-[#52ab98] disabled:cursor-not-allowed disabled:opacity-55"
               >
                 <FiCheckCircle className="h-4 w-4" />
@@ -512,8 +541,8 @@ export default function AuthPage({ onAuthSuccess }) {
           )}
 
           <p className="mt-5 text-center text-[11px] text-[#64748B]">
-            Your workouts, custom exercises, and daily increments are saved
-            privately to your verified mobile account.
+            Log in with your mobile number. Free 6-digit OTPs are delivered to
+            your verified email.
           </p>
         </div>
       </motion.div>

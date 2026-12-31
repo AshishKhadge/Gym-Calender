@@ -17,17 +17,6 @@ const ensureIndexes = async (connection) => {
       console.log("Dropped legacy unique date_1 index on workouts collection.");
     }
     await workoutsCol.createIndex({ userId: 1, date: 1 }, { unique: true });
-
-    const usersCol = connection.db.collection("users");
-    const userIndexes = await usersCol.indexes().catch(() => []);
-    const legacyEmailIndex = userIndexes.find(
-      (idx) => idx.name === "email_1" && idx.unique
-    );
-    if (legacyEmailIndex) {
-      await usersCol.dropIndex("email_1");
-      console.log("Dropped legacy unique email_1 index on users collection.");
-    }
-
     indexesEnsured = true;
   } catch (err) {
     console.warn("Index check warning:", err.message);

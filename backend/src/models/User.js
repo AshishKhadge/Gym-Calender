@@ -26,9 +26,20 @@ const userSchema = new mongoose.Schema(
       required: true,
       unique: true,
       trim: true,
-      match: [/^\+[1-9]\d{7,14}$/, "Please enter a valid mobile number with country code"],
+      match: [
+        /^\+[1-9]\d{7,14}$/,
+        "Please enter a valid mobile number with country code",
+      ],
     },
-    isPhoneVerified: {
+    email: {
+      type: String,
+      required: true,
+      unique: true,
+      lowercase: true,
+      trim: true,
+      match: [/^\S+@\S+\.\S+$/, "Please enter a valid email address"],
+    },
+    isVerified: {
       type: Boolean,
       default: true,
     },
