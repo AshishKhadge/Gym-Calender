@@ -10,8 +10,7 @@ import {
 import {
   maskEmailAddress,
   normalizeMobileNumber,
-  sendOtpEmail,
-} from "../utils/otpService.js";
+} from "../utils/identityUtils.js";
 import {
   DEFAULT_EXERCISE_CATALOG,
   sanitizeExerciseCatalog,
@@ -50,7 +49,7 @@ const issueAndStoreOtp = async ({ mobileNumber, email, purpose }) => {
     { upsert: true, new: true }
   );
 
-  return sendOtpEmail({ email, mobileNumber, otp, purpose });
+  return otp;
 };
 
 const verifyStoredOtp = async ({ mobileNumber, purpose, rawOtp }) => {
@@ -98,7 +97,7 @@ const verifyStoredOtp = async ({ mobileNumber, purpose, rawOtp }) => {
 
 /**
  * POST /api/auth/register/send-otp
- * Validates registration fields and sends a free 6-digit OTP to the user's email.
+ * Validates registration fields and generates an OTP stored in MongoDB for React EmailJS delivery.
  */
 export const sendRegisterOtp = async (req, res, next) => {
   try {
@@ -157,7 +156,7 @@ export const sendRegisterOtp = async (req, res, next) => {
       });
     }
 
-    const delivery = await issueAndStoreOtp({
+    const otp = await issueAndStoreOtp({
       mobileNumber: normalizedPhone,
       email: cleanEmail,
       purpose: "register",
@@ -165,10 +164,12 @@ export const sendRegisterOtp = async (req, res, next) => {
 
     return res.status(200).json({
       success: true,
+      otp,
+      name: cleanName,
+      email: cleanEmail,
       mobileNumber: normalizedPhone,
       maskedEmail: maskEmailAddress(cleanEmail),
       expiresInSeconds: OTP_TTL_MS / 1000,
-      ...delivery,
     });
   } catch (error) {
     return next(error);
@@ -280,7 +281,7 @@ export const verifyRegisterOtp = async (req, res, next) => {
 
 /**
  * POST /api/auth/login
- * Verifies mobile number + password, then dispatches a free 6-digit email OTP for after-login verification.
+ * Verifies mobile number + password, then generates an OTP for React EmailJS after-login verification.
  */
 export const loginUser = async (req, res, next) => {
   try {
@@ -311,7 +312,7 @@ export const loginUser = async (req, res, next) => {
       });
     }
 
-    const delivery = await issueAndStoreOtp({
+    const otp = await issueAndStoreOtp({
       mobileNumber: user.mobileNumber,
       email: user.email,
       purpose: "login",
@@ -323,10 +324,12 @@ export const loginUser = async (req, res, next) => {
       success: true,
       requiresOtp: true,
       challengeToken,
+      otp,
+      name: user.name,
+      email: user.email,
       mobileNumber: user.mobileNumber,
       maskedEmail: maskEmailAddress(user.email),
       expiresInSeconds: OTP_TTL_MS / 1000,
-      ...delivery,
     });
   } catch (error) {
     return next(error);
@@ -386,7 +389,7 @@ export const verifyLoginOtp = async (req, res, next) => {
 
 /**
  * POST /api/auth/login/resend-otp
- * Re-sends the after-login email OTP for an active login challenge.
+ * Generates a new OTP for an active login challenge for React EmailJS delivery.
  */
 export const resendLoginOtp = async (req, res, next) => {
   try {
@@ -410,7 +413,7 @@ export const resendLoginOtp = async (req, res, next) => {
       });
     }
 
-    const delivery = await issueAndStoreOtp({
+    const otp = await issueAndStoreOtp({
       mobileNumber: user.mobileNumber,
       email: user.email,
       purpose: "login",
@@ -418,9 +421,12 @@ export const resendLoginOtp = async (req, res, next) => {
 
     return res.status(200).json({
       success: true,
+      otp,
+      name: user.name,
+      email: user.email,
+      mobileNumber: user.mobileNumber,
       maskedEmail: maskEmailAddress(user.email),
       expiresInSeconds: OTP_TTL_MS / 1000,
-      ...delivery,
     });
   } catch (error) {
     return next(error);

@@ -22,6 +22,7 @@ import {
   verifyLoginOtp,
   verifyRegisterOtp,
 } from "../api/workoutsApi";
+import { sendOtpViaReactEmailJS } from "../utils/emailVerification";
 
 const COUNTRY_CODES = [
   { code: "+91", label: "IN (+91)" },
@@ -106,8 +107,15 @@ export default function AuthPage({ onAuthSuccess }) {
           email,
           password,
         });
+        const emailResult = await sendOtpViaReactEmailJS({
+          email: res.email,
+          name: res.name,
+          mobileNumber: res.mobileNumber,
+          otp: res.otp,
+          purpose: "register",
+        });
         setMaskedTarget(res.maskedEmail || email);
-        setDevOtpHint(res.devOtp || "");
+        setDevOtpHint(emailResult.devOtp || "");
         setOtp("");
         setStep("otp");
         setResendCooldown(30);
@@ -116,9 +124,16 @@ export default function AuthPage({ onAuthSuccess }) {
           mobileNumber: fullMobileNumber,
           password,
         });
+        const emailResult = await sendOtpViaReactEmailJS({
+          email: res.email,
+          name: res.name,
+          mobileNumber: res.mobileNumber,
+          otp: res.otp,
+          purpose: "login",
+        });
         setChallengeToken(res.challengeToken);
         setMaskedTarget(res.maskedEmail || "your registered email");
-        setDevOtpHint(res.devOtp || "");
+        setDevOtpHint(emailResult.devOtp || "");
         setOtp("");
         setStep("otp");
         setResendCooldown(30);
@@ -189,7 +204,15 @@ export default function AuthPage({ onAuthSuccess }) {
           })
         : await resendLoginOtp({ challengeToken });
 
-      setDevOtpHint(res.devOtp || "");
+      const emailResult = await sendOtpViaReactEmailJS({
+        email: res.email,
+        name: res.name,
+        mobileNumber: res.mobileNumber,
+        otp: res.otp,
+        purpose: isRegister ? "register" : "login",
+      });
+
+      setDevOtpHint(emailResult.devOtp || "");
       setOtp("");
       setResendCooldown(30);
     } catch (err) {
@@ -460,7 +483,7 @@ export default function AuthPage({ onAuthSuccess }) {
               {devOtpHint && (
                 <div className="flex items-center justify-between gap-2 rounded-2xl border border-[#52ab98]/50 bg-[#52ab98]/10 px-3.5 py-2.5 text-xs text-[#2b6777]">
                   <span>
-                    Dev OTP (add Gmail/Resend keys to email):{" "}
+                    Dev OTP (add EmailJS keys to email):{" "}
                     <strong className="font-mono-num tracking-wider">
                       {devOtpHint}
                     </strong>
