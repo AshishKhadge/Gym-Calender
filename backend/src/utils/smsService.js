@@ -1,3 +1,5 @@
+import { SinchClient, Verification } from "@sinch/sdk-core";
+
 const E164_REGEX = /^\+[1-9]\d{7,14}$/;
 
 /**
@@ -28,50 +30,57 @@ export const maskMobileNumber = (mobileNumber) => {
   return `${str.slice(0, 3)}••••${str.slice(-4)}`;
 };
 
+export const hasSinchVerificationCredentials = () => {
+  return Boolean(
+    process.env.SINCH_APPLICATION_KEY?.trim() &&
+      process.env.SINCH_APPLICATION_SECRET?.trim()
+  );
+};
+
+const createSinchClient = () => {
+  return new SinchClient({
+    applicationKey: process.env.SINCH_APPLICATION_KEY?.trim(),
+    applicationSecret: process.env.SINCH_APPLICATION_SECRET?.trim(),
+  });
+};
+
 /**
- * Sends an OTP via Twilio if configured, or via local dev mode outside production.
+ * Starts an SMS OTP verification using the official @sinch/sdk-core Verification API.
  */
-export const sendOtpSms = async ({ mobileNumber, otp, purpose }) => {
-  const sid = process.env.TWILIO_ACCOUNT_SID?.trim();
-  const token = process.env.TWILIO_AUTH_TOKEN?.trim();
-  const from = process.env.TWILIO_PHONE_NUMBER?.trim();
+export const startSinchSmsVerification = async (mobileNumber) => {
+  const sinchClient = createSinchClient();
+  const requestData =
+    Verification.startVerificationHelper.buildSmsRequest(mobileNumber);
+  const response = await sinchClient.verification.verifications.startSms(
+    requestData
+  );
 
-  if (sid && token && from) {
-    const body = new URLSearchParams({
-      To: mobileNumber,
-      From: from,
-      Body: `Your CalBreaker ${purpose === "register" ? "registration" : "login"} OTP is ${otp}. Valid for 5 minutes.`,
-    });
-
-    const auth = Buffer.from(`${sid}:${token}`).toString("base64");
-    const response = await fetch(
-      `https://api.twilio.com/2010-04-01/Accounts/${sid}/Messages.json`,
-      {
-        method: "POST",
-        headers: {
-          Authorization: `Basic ${auth}`,
-          "Content-Type": "application/x-www-form-urlencoded",
-        },
-        body: body.toString(),
-      }
-    );
-
-    if (!response.ok) {
-      const errorText = await response.text();
-      throw new Error(`SMS delivery failed: ${errorText}`);
-    }
-
-    return { deliveredVia: "twilio" };
+  if (!response?.id) {
+    throw new Error("Sinch Verification did not return a verification ID.");
   }
 
-  if (process.env.NODE_ENV === "production") {
-    const err = new Error(
-      "SMS provider is not configured. Set TWILIO_ACCOUNT_SID, TWILIO_AUTH_TOKEN, and TWILIO_PHONE_NUMBER."
-    );
-    err.statusCode = 503;
-    throw err;
-  }
+  return {
+    verificationId: response.id,
+  };
+};
 
-  console.log(`[DEV OTP] (${purpose}) ${mobileNumber} => ${otp}`);
-  return { deliveredVia: "dev", devOtp: otp };
+/**
+ * Reports an SMS OTP code back to Sinch Verification API by verification ID.
+ */
+export const reportSinchSmsVerification = async ({ verificationId, code }) => {
+  const sinchClient = createSinchClient();
+  const requestData =
+    Verification.reportVerificationByIdHelper.buildSmsRequest(
+      verificationId,
+      code
+    );
+  const response = await sinchClient.verification.verifications.reportSmsById(
+    requestData
+  );
+
+  return {
+    verified: response?.status === "SUCCESSFUL",
+    status: response?.status || "ERROR",
+    reason: response?.reason || "",
+  };
 };

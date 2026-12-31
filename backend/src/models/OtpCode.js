@@ -12,9 +12,18 @@ const otpCodeSchema = new mongoose.Schema(
       enum: ["register", "login"],
       required: true,
     },
+    provider: {
+      type: String,
+      enum: ["sinch", "dev"],
+      default: "dev",
+    },
+    sinchVerificationId: {
+      type: String,
+      default: null,
+    },
     codeHash: {
       type: String,
-      required: true,
+      default: null,
     },
     attempts: {
       type: Number,

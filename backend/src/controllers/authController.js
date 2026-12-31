@@ -8,9 +8,11 @@ import {
   verifyLoginChallengeToken,
 } from "../middleware/authMiddleware.js";
 import {
+  hasSinchVerificationCredentials,
   maskMobileNumber,
   normalizeMobileNumber,
-  sendOtpSms,
+  reportSinchSmsVerification,
+  startSinchSmsVerification,
 } from "../utils/smsService.js";
 import {
   DEFAULT_EXERCISE_CATALOG,
@@ -32,14 +34,45 @@ const formatUserResponse = (user) => ({
 });
 
 const issueAndStoreOtp = async ({ mobileNumber, purpose }) => {
+  const expiresAt = new Date(Date.now() + OTP_TTL_MS);
+
+  if (hasSinchVerificationCredentials()) {
+    const { verificationId } = await startSinchSmsVerification(mobileNumber);
+
+    await OtpCode.findOneAndUpdate(
+      { mobileNumber, purpose },
+      {
+        $set: {
+          provider: "sinch",
+          sinchVerificationId: verificationId,
+          codeHash: null,
+          attempts: 0,
+          expiresAt,
+        },
+      },
+      { upsert: true, new: true }
+    );
+
+    return { deliveredVia: "sinch" };
+  }
+
+  if (process.env.NODE_ENV === "production") {
+    const err = new Error(
+      "Sinch Verification is not configured. Set SINCH_APPLICATION_KEY and SINCH_APPLICATION_SECRET."
+    );
+    err.statusCode = 503;
+    throw err;
+  }
+
   const otp = String(crypto.randomInt(100000, 1000000));
   const codeHash = await bcrypt.hash(otp, 8);
-  const expiresAt = new Date(Date.now() + OTP_TTL_MS);
 
   await OtpCode.findOneAndUpdate(
     { mobileNumber, purpose },
     {
       $set: {
+        provider: "dev",
+        sinchVerificationId: null,
         codeHash,
         attempts: 0,
         expiresAt,
@@ -48,13 +81,18 @@ const issueAndStoreOtp = async ({ mobileNumber, purpose }) => {
     { upsert: true, new: true }
   );
 
-  return sendOtpSms({ mobileNumber, otp, purpose });
+  console.log(`[DEV OTP] (${purpose}) ${mobileNumber} => ${otp}`);
+  return { deliveredVia: "dev", devOtp: otp };
 };
 
 const verifyStoredOtp = async ({ mobileNumber, purpose, rawOtp }) => {
   const cleanOtp = String(rawOtp ?? "").replace(/\D/g, "");
-  if (!/^\d{6}$/.test(cleanOtp)) {
-    return { ok: false, status: 400, error: "Please enter a valid 6-digit OTP." };
+  if (!/^\d{4,8}$/.test(cleanOtp)) {
+    return {
+      ok: false,
+      status: 400,
+      error: "Please enter a valid 4 to 8 digit OTP code.",
+    };
   }
 
   const record = await OtpCode.findOne({ mobileNumber, purpose });
@@ -84,6 +122,50 @@ const verifyStoredOtp = async ({ mobileNumber, purpose, rawOtp }) => {
     };
   }
 
+  if (record.provider === "sinch" && record.sinchVerificationId) {
+    const result = await reportSinchSmsVerification({
+      verificationId: record.sinchVerificationId,
+      code: cleanOtp,
+    });
+
+    if (result.verified) {
+      await OtpCode.deleteOne({ _id: record._id });
+      return { ok: true };
+    }
+
+    if (
+      result.reason === "Expired" ||
+      result.status === "ABORTED" ||
+      result.status === "DENIED" ||
+      result.status === "ERROR"
+    ) {
+      await OtpCode.deleteOne({ _id: record._id });
+      return {
+        ok: false,
+        status: 400,
+        error: result.reason
+          ? `Verification failed (${result.reason}). Please request a new OTP.`
+          : "Verification expired or failed. Please request a new OTP.",
+      };
+    }
+
+    await OtpCode.updateOne({ _id: record._id }, { $inc: { attempts: 1 } });
+    return {
+      ok: false,
+      status: 400,
+      error: "Invalid OTP code. Please try again.",
+    };
+  }
+
+  if (!record.codeHash) {
+    await OtpCode.deleteOne({ _id: record._id });
+    return {
+      ok: false,
+      status: 400,
+      error: "OTP session invalid. Please request a new OTP.",
+    };
+  }
+
   const isMatch = await bcrypt.compare(cleanOtp, record.codeHash);
   if (!isMatch) {
     await OtpCode.updateOne({ _id: record._id }, { $inc: { attempts: 1 } });
@@ -96,7 +178,7 @@ const verifyStoredOtp = async ({ mobileNumber, purpose, rawOtp }) => {
 
 /**
  * POST /api/auth/register/send-otp
- * Validates registration fields and sends a 6-digit OTP to the mobile number.
+ * Validates registration fields and sends an SMS OTP to the mobile number via Sinch.
  */
 export const sendRegisterOtp = async (req, res, next) => {
   try {
@@ -238,7 +320,7 @@ export const verifyRegisterOtp = async (req, res, next) => {
 
 /**
  * POST /api/auth/login
- * Verifies mobile number + password, then dispatches a 6-digit OTP for after-login verification.
+ * Verifies mobile number + password, then dispatches an SMS OTP via Sinch for after-login verification.
  */
 export const loginUser = async (req, res, next) => {
   try {

@@ -135,8 +135,8 @@ export default function AuthPage({ onAuthSuccess }) {
     if (isSubmitting) return;
 
     const cleanOtp = otp.replace(/\D/g, "");
-    if (cleanOtp.length !== 6) {
-      setError("Please enter the 6-digit OTP code.");
+    if (cleanOtp.length < 4 || cleanOtp.length > 8) {
+      setError("Please enter the verification OTP code.");
       return;
     }
 
@@ -421,8 +421,8 @@ export default function AuthPage({ onAuthSuccess }) {
                 </div>
                 <p className="mt-1 text-xs text-[#2b6777]/80">
                   {isRegister
-                    ? "Enter the 6-digit OTP sent to "
-                    : "Credentials verified! Enter the 6-digit OTP sent to "}
+                    ? "Enter the SMS OTP sent to "
+                    : "Credentials verified! Enter the SMS OTP sent to "}
                   <strong className="font-mono-num">{maskedMobile}</strong>.
                 </p>
               </div>
@@ -430,7 +430,7 @@ export default function AuthPage({ onAuthSuccess }) {
               {devOtpHint && (
                 <div className="flex items-center justify-between gap-2 rounded-2xl border border-[#52ab98]/50 bg-[#52ab98]/10 px-3.5 py-2.5 text-xs text-[#2b6777]">
                   <span>
-                    Dev OTP (no SMS provider):{" "}
+                    Dev OTP (add Sinch keys for live SMS):{" "}
                     <strong className="font-mono-num tracking-wider">
                       {devOtpHint}
                     </strong>
@@ -451,7 +451,7 @@ export default function AuthPage({ onAuthSuccess }) {
                     htmlFor="auth-otp"
                     className="text-xs font-semibold text-[#2b6777]"
                   >
-                    6-Digit OTP Code
+                    SMS OTP Code
                   </label>
                   <button
                     type="button"
@@ -471,13 +471,14 @@ export default function AuthPage({ onAuthSuccess }) {
                   type="text"
                   inputMode="numeric"
                   autoComplete="one-time-code"
-                  maxLength={6}
+                  minLength={4}
+                  maxLength={8}
                   required
                   value={otp}
                   onChange={(e) =>
-                    setOtp(e.target.value.replace(/\D/g, "").slice(0, 6))
+                    setOtp(e.target.value.replace(/\D/g, "").slice(0, 8))
                   }
-                  placeholder="Enter 6-digit OTP"
+                  placeholder="Enter OTP code"
                   className="font-mono-num w-full rounded-2xl border border-[#c8d8e4] bg-[#f2f2f2] py-3 text-center text-xl font-bold tracking-[0.35em] text-[#2b6777] placeholder:text-sm placeholder:tracking-normal placeholder:font-normal placeholder-[#94A3B8] focus:border-[#52ab98] focus:bg-[#ffffff] focus:outline-none"
                 />
               </div>
@@ -486,7 +487,7 @@ export default function AuthPage({ onAuthSuccess }) {
                 type="submit"
                 whileHover={{ scale: 1.01 }}
                 whileTap={{ scale: 0.98 }}
-                disabled={isSubmitting || otp.length !== 6}
+                disabled={isSubmitting || otp.length < 4}
                 className="inline-flex w-full cursor-pointer items-center justify-center gap-2 rounded-2xl bg-[#2b6777] px-5 py-3 text-sm font-bold text-[#ffffff] shadow-md shadow-[#2b6777]/25 transition-colors hover:bg-[#52ab98] disabled:cursor-not-allowed disabled:opacity-55"
               >
                 <FiCheckCircle className="h-4 w-4" />
