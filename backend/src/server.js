@@ -4,6 +4,7 @@ import express from "express";
 import cors from "cors";
 import dotenv from "dotenv";
 import { connectDB } from "./config/db.js";
+import authRoutes from "./routes/authRoutes.js";
 import workoutRoutes from "./routes/workoutRoutes.js";
 import { errorHandler, notFoundHandler } from "./middleware/errorHandler.js";
 
@@ -42,14 +43,14 @@ app.use(
   })
 );
 
-app.use(express.json({ limit: "16kb" }));
+app.use(express.json({ limit: "32kb" }));
 
 app.get("/api/health", (_req, res) => {
   res.status(200).json({ success: true, status: "ok" });
 });
 
-// Ensure MongoDB is connected on serverless cold starts before hitting workout routes
-app.use("/api/workouts", async (_req, _res, next) => {
+// Ensure MongoDB is connected on serverless cold starts before hitting auth or workout routes
+app.use(["/api/auth", "/api/workouts"], async (_req, _res, next) => {
   try {
     await connectDB();
     next();
@@ -58,6 +59,7 @@ app.use("/api/workouts", async (_req, _res, next) => {
   }
 });
 
+app.use("/api/auth", authRoutes);
 app.use("/api/workouts", workoutRoutes);
 
 app.use(notFoundHandler);

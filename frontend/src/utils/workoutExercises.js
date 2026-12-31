@@ -1,65 +1,47 @@
-export const EXERCISE_CONFIG = [
+export const DEFAULT_EXERCISE_CATALOG = [
   {
     key: "pushups",
     label: "Pushups",
     unit: "reps",
-    defaultIncrement: 1,
+    increment: 1,
     calorieFactor: 0.35,
   },
   {
     key: "squats",
     label: "Squats",
     unit: "reps",
-    defaultIncrement: 1,
+    increment: 1,
     calorieFactor: 0.4,
   },
   {
     key: "mountainClimbers",
     label: "Mountain Climbs",
     unit: "reps",
-    defaultIncrement: 2,
+    increment: 2,
     calorieFactor: 0.25,
   },
   {
     key: "planks",
     label: "Planks",
     unit: "sec",
-    defaultIncrement: 5,
+    increment: 5,
     calorieFactor: 0.07,
   },
   {
     key: "abs",
     label: "Abs",
     unit: "reps",
-    defaultIncrement: 2,
+    increment: 2,
     calorieFactor: 0.25,
   },
   {
     key: "jumpingJacks",
     label: "Jumping Jacks",
     unit: "reps",
-    defaultIncrement: 2,
+    increment: 2,
     calorieFactor: 0.2,
   },
 ];
-
-export const createEmptyExercises = () => ({
-  pushups: 0,
-  squats: 0,
-  mountainClimbers: 0,
-  planks: 0,
-  abs: 0,
-  jumpingJacks: 0,
-});
-
-export const createDefaultIncrements = () => ({
-  pushups: 1,
-  squats: 1,
-  mountainClimbers: 2,
-  planks: 5,
-  abs: 2,
-  jumpingJacks: 2,
-});
 
 const toNonNegativeInt = (value, fallback = 0) => {
   if (value === undefined || value === null || value === "") {
@@ -72,78 +54,152 @@ const toNonNegativeInt = (value, fallback = 0) => {
   return Math.min(100000, Math.floor(num));
 };
 
-export const sanitizeExercises = (raw = {}) => {
-  const source = raw && typeof raw === "object" ? raw : {};
-  return {
-    pushups: toNonNegativeInt(source.pushups, 0),
-    squats: toNonNegativeInt(source.squats, 0),
-    mountainClimbers: toNonNegativeInt(source.mountainClimbers, 0),
-    planks: toNonNegativeInt(source.planks, 0),
-    abs: toNonNegativeInt(source.abs, 0),
-    jumpingJacks: toNonNegativeInt(source.jumpingJacks, 0),
-  };
+export const sanitizeNumericInputText = (rawValue) => {
+  const digitsOnly = String(rawValue ?? "").replace(/\D/g, "");
+  if (!digitsOnly) return "";
+  const withoutLeadingZeros = digitsOnly.replace(/^0+/, "");
+  return withoutLeadingZeros.slice(0, 6);
 };
 
-export const sanitizeIncrements = (raw = {}) => {
-  const source = raw && typeof raw === "object" ? raw : {};
-  const defaults = createDefaultIncrements();
-  return {
-    pushups: toNonNegativeInt(source.pushups, defaults.pushups),
-    squats: toNonNegativeInt(source.squats, defaults.squats),
-    mountainClimbers: toNonNegativeInt(
-      source.mountainClimbers,
-      defaults.mountainClimbers
-    ),
-    planks: toNonNegativeInt(source.planks, defaults.planks),
-    abs: toNonNegativeInt(source.abs, defaults.abs),
-    jumpingJacks: toNonNegativeInt(source.jumpingJacks, defaults.jumpingJacks),
-  };
+export const slugifyExerciseKey = (label, existingKeys = new Set()) => {
+  const base =
+    String(label || "")
+      .toLowerCase()
+      .trim()
+      .replace(/[^a-z0-9]+/g, "_")
+      .replace(/^_+|_+$/g, "") || "exercise";
+
+  let candidate = base;
+  let idx = 2;
+  while (existingKeys.has(candidate)) {
+    candidate = `${base}_${idx}`;
+    idx += 1;
+  }
+  return candidate;
 };
 
-export const hasAnyExerciseValue = (exercises) => {
-  const clean = sanitizeExercises(exercises);
-  return EXERCISE_CONFIG.some(({ key }) => clean[key] > 0);
+export const createEmptyExercises = (catalog = DEFAULT_EXERCISE_CATALOG) => {
+  const result = {};
+  catalog.forEach((item) => {
+    result[item.key] = 0;
+  });
+  return result;
+};
+
+export const createIncrementsFromCatalog = (
+  catalog = DEFAULT_EXERCISE_CATALOG
+) => {
+  const result = {};
+  catalog.forEach((item) => {
+    result[item.key] = toNonNegativeInt(
+      item.increment,
+      item.unit === "sec" ? 5 : 1
+    );
+  });
+  return result;
+};
+
+export const sanitizeExercisesForCatalog = (
+  raw = {},
+  catalog = DEFAULT_EXERCISE_CATALOG
+) => {
+  const source = raw && typeof raw === "object" ? raw : {};
+  const result = {};
+  catalog.forEach((item) => {
+    result[item.key] = toNonNegativeInt(source[item.key], 0);
+  });
+  return result;
+};
+
+export const sanitizeIncrementsForCatalog = (
+  raw = {},
+  catalog = DEFAULT_EXERCISE_CATALOG
+) => {
+  const source = raw && typeof raw === "object" ? raw : {};
+  const result = {};
+  catalog.forEach((item) => {
+    const fallback = toNonNegativeInt(
+      item.increment,
+      item.unit === "sec" ? 5 : 1
+    );
+    result[item.key] = toNonNegativeInt(source[item.key], fallback);
+  });
+  return result;
+};
+
+export const hasAnyExerciseValue = (
+  exercises = {},
+  catalog = DEFAULT_EXERCISE_CATALOG
+) => {
+  return catalog.some((item) => toNonNegativeInt(exercises[item.key], 0) > 0);
 };
 
 export const buildNextDayExercises = (
-  previousExercises,
-  customIncrements = createDefaultIncrements()
+  previousExercises = {},
+  incrementsMap = {},
+  catalog = DEFAULT_EXERCISE_CATALOG
 ) => {
-  const prev = sanitizeExercises(previousExercises);
-  if (!hasAnyExerciseValue(prev)) {
-    return createEmptyExercises();
+  const prev = sanitizeExercisesForCatalog(previousExercises, catalog);
+  if (!hasAnyExerciseValue(prev, catalog)) {
+    return createEmptyExercises(catalog);
   }
 
-  const inc = sanitizeIncrements(customIncrements);
+  const inc = sanitizeIncrementsForCatalog(incrementsMap, catalog);
   const next = {};
-  EXERCISE_CONFIG.forEach(({ key }) => {
-    next[key] = prev[key] + inc[key];
+  catalog.forEach((item) => {
+    const prevVal = prev[item.key] || 0;
+    // Only increment exercises that were actually logged (> 0) or present in prev
+    next[item.key] = prevVal + (inc[item.key] ?? 0);
   });
   return next;
 };
 
-export const calculateCaloriesBurned = (exercises) => {
-  const clean = sanitizeExercises(exercises);
-  const total = EXERCISE_CONFIG.reduce(
-    (sum, { key, calorieFactor }) => sum + clean[key] * calorieFactor,
-    0
-  );
+export const calculateCaloriesBurned = (
+  exercises = {},
+  catalog = DEFAULT_EXERCISE_CATALOG
+) => {
+  const factorByKey = new Map();
+  DEFAULT_EXERCISE_CATALOG.forEach((item) => {
+    factorByKey.set(item.key, item.calorieFactor);
+  });
+  catalog.forEach((item) => {
+    if (item?.key) {
+      factorByKey.set(
+        item.key,
+        Number.isFinite(Number(item.calorieFactor))
+          ? Math.max(0, Number(item.calorieFactor))
+          : item.unit === "sec"
+            ? 0.07
+            : 0.25
+      );
+    }
+  });
+
+  let total = 0;
+  catalog.forEach((item) => {
+    const count = toNonNegativeInt(exercises[item.key], 0);
+    const factor = factorByKey.get(item.key) ?? 0.25;
+    total += count * factor;
+  });
+
   return Math.round(total);
 };
 
-export const areExercisesEqual = (a, b) => {
-  const cleanA = sanitizeExercises(a);
-  const cleanB = sanitizeExercises(b);
-  return EXERCISE_CONFIG.every(({ key }) => cleanA[key] === cleanB[key]);
-};
-
-export const areIncrementsEqual = (a, b) => {
-  const cleanA = sanitizeIncrements(a);
-  const cleanB = sanitizeIncrements(b);
-  return EXERCISE_CONFIG.every(({ key }) => cleanA[key] === cleanB[key]);
+export const areNumberMapsEqual = (
+  a = {},
+  b = {},
+  catalog = DEFAULT_EXERCISE_CATALOG
+) => {
+  return catalog.every(
+    (item) =>
+      toNonNegativeInt(a?.[item.key], 0) === toNonNegativeInt(b?.[item.key], 0)
+  );
 };
 
 export const formatIncrementBadge = (item, incrementValue) => {
-  const val = toNonNegativeInt(incrementValue, item.defaultIncrement);
+  const val = toNonNegativeInt(
+    incrementValue,
+    toNonNegativeInt(item.increment, item.unit === "sec" ? 5 : 1)
+  );
   return item.unit === "sec" ? `+${val}s` : `+${val}`;
 };

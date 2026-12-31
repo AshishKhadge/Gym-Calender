@@ -1,35 +1,17 @@
 import mongoose from "mongoose";
-
-const exercisesSchema = new mongoose.Schema(
-  {
-    pushups: { type: Number, min: 0, default: 0 },
-    squats: { type: Number, min: 0, default: 0 },
-    mountainClimbers: { type: Number, min: 0, default: 0 },
-    planks: { type: Number, min: 0, default: 0 },
-    abs: { type: Number, min: 0, default: 0 },
-    jumpingJacks: { type: Number, min: 0, default: 0 },
-  },
-  { _id: false }
-);
-
-const incrementsSchema = new mongoose.Schema(
-  {
-    pushups: { type: Number, min: 0, default: 1 },
-    squats: { type: Number, min: 0, default: 1 },
-    mountainClimbers: { type: Number, min: 0, default: 2 },
-    planks: { type: Number, min: 0, default: 5 },
-    abs: { type: Number, min: 0, default: 2 },
-    jumpingJacks: { type: Number, min: 0, default: 2 },
-  },
-  { _id: false }
-);
+import { exerciseCatalogItemSchema } from "./User.js";
 
 const workoutSchema = new mongoose.Schema(
   {
+    userId: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "User",
+      required: true,
+      index: true,
+    },
     date: {
       type: String,
       required: true,
-      unique: true,
       trim: true,
       match: [/^\d{4}-\d{2}-\d{2}$/, "Date must be in YYYY-MM-DD format"],
     },
@@ -39,12 +21,18 @@ const workoutSchema = new mongoose.Schema(
       default: "missed",
     },
     exercises: {
-      type: exercisesSchema,
+      type: Map,
+      of: Number,
       default: () => ({}),
     },
     increments: {
-      type: incrementsSchema,
+      type: Map,
+      of: Number,
       default: () => ({}),
+    },
+    exerciseSnapshot: {
+      type: [exerciseCatalogItemSchema],
+      default: [],
     },
     caloriesBurned: {
       type: Number,
@@ -67,6 +55,8 @@ const workoutSchema = new mongoose.Schema(
     versionKey: false,
   }
 );
+
+workoutSchema.index({ userId: 1, date: 1 }, { unique: true });
 
 const Workout = mongoose.model("Workout", workoutSchema);
 

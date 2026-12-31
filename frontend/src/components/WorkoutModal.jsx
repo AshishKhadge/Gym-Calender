@@ -4,6 +4,7 @@ import {
   FiCalendar,
   FiCheck,
   FiClock,
+  FiEdit3,
   FiMinus,
   FiPlus,
   FiRotateCcw,
@@ -14,17 +15,17 @@ import {
 } from "react-icons/fi";
 import { formatDisplayDate } from "../utils/calendarUtils";
 import {
-  EXERCISE_CONFIG,
-  areExercisesEqual,
-  areIncrementsEqual,
+  DEFAULT_EXERCISE_CATALOG,
+  areNumberMapsEqual,
   buildNextDayExercises,
   calculateCaloriesBurned,
-  createDefaultIncrements,
   createEmptyExercises,
+  createIncrementsFromCatalog,
   formatIncrementBadge,
   hasAnyExerciseValue,
-  sanitizeExercises,
-  sanitizeIncrements,
+  sanitizeExercisesForCatalog,
+  sanitizeIncrementsForCatalog,
+  sanitizeNumericInputText,
 } from "../utils/workoutExercises";
 
 const STATUS_BADGES = {
@@ -50,39 +51,33 @@ const STATUS_BADGES = {
   },
 };
 
-const toInputMap = (obj) => {
+const toInputMap = (obj, catalog) => {
   const result = {};
-  EXERCISE_CONFIG.forEach(({ key }) => {
-    const val = obj?.[key] ?? 0;
-    result[key] = val > 0 ? String(val) : "";
+  catalog.forEach((item) => {
+    const val = obj?.[item.key] ?? 0;
+    result[item.key] = val > 0 ? String(val) : "";
   });
   return result;
 };
 
-const toIncrementInputMap = (obj) => {
-  const clean = sanitizeIncrements(obj);
+const toIncrementInputMap = (obj, catalog) => {
+  const clean = sanitizeIncrementsForCatalog(obj, catalog);
   const result = {};
-  EXERCISE_CONFIG.forEach(({ key }) => {
-    result[key] = String(clean[key]);
+  catalog.forEach((item) => {
+    result[item.key] = String(clean[item.key]);
   });
   return result;
 };
 
-const parseInputMap = (inputMap) => {
+const parseInputMap = (inputMap, catalog) => {
   const result = {};
-  EXERCISE_CONFIG.forEach(({ key }) => {
-    const raw = inputMap?.[key] ?? "";
+  catalog.forEach((item) => {
+    const raw = inputMap?.[item.key] ?? "";
     const parsed = parseInt(raw, 10);
-    result[key] = Number.isFinite(parsed) && parsed > 0 ? Math.min(100000, parsed) : 0;
+    result[item.key] =
+      Number.isFinite(parsed) && parsed > 0 ? Math.min(100000, parsed) : 0;
   });
   return result;
-};
-
-const sanitizeNumericInputText = (rawValue) => {
-  const digitsOnly = String(rawValue ?? "").replace(/\D/g, "");
-  if (!digitsOnly) return "";
-  const withoutLeadingZeros = digitsOnly.replace(/^0+/, "");
-  return withoutLeadingZeros.slice(0, 6);
 };
 
 export default function WorkoutModal({
@@ -90,17 +85,35 @@ export default function WorkoutModal({
   status,
   workoutRecord,
   previousWorkout,
+  userCatalog = DEFAULT_EXERCISE_CATALOG,
   isToday,
   isMutating,
   onClose,
   onComplete,
   onUndo,
+  onOpenExerciseManager,
 }) {
+  const activeCatalog = useMemo(() => {
+    if (
+      workoutRecord?.status === "completed" &&
+      Array.isArray(workoutRecord.exerciseSnapshot) &&
+      workoutRecord.exerciseSnapshot.length > 0
+    ) {
+      return workoutRecord.exerciseSnapshot;
+    }
+    return Array.isArray(userCatalog) && userCatalog.length > 0
+      ? userCatalog
+      : DEFAULT_EXERCISE_CATALOG;
+  }, [workoutRecord, userCatalog]);
+
   const [exerciseInputs, setExerciseInputs] = useState(() =>
-    toInputMap(createEmptyExercises())
+    toInputMap(createEmptyExercises(activeCatalog), activeCatalog)
   );
   const [incrementInputs, setIncrementInputs] = useState(() =>
-    toIncrementInputMap(createDefaultIncrements())
+    toIncrementInputMap(
+      createIncrementsFromCatalog(activeCatalog),
+      activeCatalog
+    )
   );
   const [applyNextDayIncrement, setApplyNextDayIncrement] = useState(true);
   const [showIncrementEditor, setShowIncrementEditor] = useState(false);
@@ -110,7 +123,6 @@ export default function WorkoutModal({
   const [progressedFromDate, setProgressedFromDate] = useState(null);
   const hasUserEditedRef = useRef(false);
 
-  // Reset form when opening a new date or loading its existing record
   useEffect(() => {
     hasUserEditedRef.current = false;
     setJustCompleted(false);
@@ -121,9 +133,17 @@ export default function WorkoutModal({
     }
 
     if (workoutRecord?.status === "completed") {
-      setExerciseInputs(toInputMap(sanitizeExercises(workoutRecord.exercises)));
+      setExerciseInputs(
+        toInputMap(
+          sanitizeExercisesForCatalog(workoutRecord.exercises, activeCatalog),
+          activeCatalog
+        )
+      );
       setIncrementInputs(
-        toIncrementInputMap(sanitizeIncrements(workoutRecord.increments))
+        toIncrementInputMap(
+          sanitizeIncrementsForCatalog(workoutRecord.increments, activeCatalog),
+          activeCatalog
+        )
       );
       setNotes(workoutRecord.notes || "");
       setProgressedFromDate(null);
@@ -131,26 +151,49 @@ export default function WorkoutModal({
       return;
     }
 
-    const inheritedIncrements = sanitizeIncrements(previousWorkout?.increments);
-    setIncrementInputs(toIncrementInputMap(inheritedIncrements));
+    const catalogIncrements = createIncrementsFromCatalog(activeCatalog);
+    const mergedIncrements = previousWorkout?.increments
+      ? sanitizeIncrementsForCatalog(
+          { ...catalogIncrements, ...previousWorkout.increments },
+          activeCatalog
+        )
+      : catalogIncrements;
 
-    if (previousWorkout && hasAnyExerciseValue(previousWorkout.exercises)) {
+    // Prefer user's latest catalog increments when user configured them in Manage Exercises
+    const effectiveIncrements = sanitizeIncrementsForCatalog(
+      catalogIncrements,
+      activeCatalog
+    );
+    setIncrementInputs(toIncrementInputMap(effectiveIncrements, activeCatalog));
+
+    if (
+      previousWorkout &&
+      hasAnyExerciseValue(previousWorkout.exercises, activeCatalog)
+    ) {
       setApplyNextDayIncrement(true);
       setExerciseInputs(
         toInputMap(
-          buildNextDayExercises(previousWorkout.exercises, inheritedIncrements)
+          buildNextDayExercises(
+            previousWorkout.exercises,
+            effectiveIncrements,
+            activeCatalog
+          ),
+          activeCatalog
         )
       );
       setProgressedFromDate(previousWorkout.date);
     } else {
       setApplyNextDayIncrement(true);
-      setExerciseInputs(toInputMap(createEmptyExercises()));
+      setExerciseInputs(
+        toInputMap(createEmptyExercises(activeCatalog), activeCatalog)
+      );
       setProgressedFromDate(null);
     }
     setNotes("");
-  }, [selectedDate, workoutRecord]);
+    void mergedIncrements;
+  }, [selectedDate, workoutRecord, activeCatalog]);
 
-  // Apply async previousWorkout progression if it arrives before user starts editing
+  // Apply async previousWorkout progression or catalog updates before user edits
   useEffect(() => {
     if (
       !selectedDate ||
@@ -160,20 +203,42 @@ export default function WorkoutModal({
       return;
     }
 
-    const inheritedIncrements = sanitizeIncrements(previousWorkout?.increments);
-    setIncrementInputs(toIncrementInputMap(inheritedIncrements));
+    const catalogIncrements = createIncrementsFromCatalog(activeCatalog);
+    setIncrementInputs(toIncrementInputMap(catalogIncrements, activeCatalog));
 
-    if (previousWorkout && hasAnyExerciseValue(previousWorkout.exercises)) {
+    if (
+      previousWorkout &&
+      hasAnyExerciseValue(previousWorkout.exercises, activeCatalog)
+    ) {
       setExerciseInputs(
         toInputMap(
           applyNextDayIncrement
-            ? buildNextDayExercises(previousWorkout.exercises, inheritedIncrements)
-            : sanitizeExercises(previousWorkout.exercises)
+            ? buildNextDayExercises(
+                previousWorkout.exercises,
+                catalogIncrements,
+                activeCatalog
+              )
+            : sanitizeExercisesForCatalog(
+                previousWorkout.exercises,
+                activeCatalog
+              ),
+          activeCatalog
         )
       );
       setProgressedFromDate(previousWorkout.date);
+    } else {
+      setExerciseInputs(
+        toInputMap(createEmptyExercises(activeCatalog), activeCatalog)
+      );
+      setProgressedFromDate(null);
     }
-  }, [selectedDate, workoutRecord, previousWorkout, applyNextDayIncrement]);
+  }, [
+    selectedDate,
+    workoutRecord,
+    previousWorkout,
+    applyNextDayIncrement,
+    activeCatalog,
+  ]);
 
   useEffect(() => {
     if (!selectedDate) return undefined;
@@ -187,37 +252,40 @@ export default function WorkoutModal({
   }, [selectedDate, onClose]);
 
   const exercises = useMemo(
-    () => parseInputMap(exerciseInputs),
-    [exerciseInputs]
+    () => parseInputMap(exerciseInputs, activeCatalog),
+    [exerciseInputs, activeCatalog]
   );
 
   const increments = useMemo(
-    () => parseInputMap(incrementInputs),
-    [incrementInputs]
+    () => parseInputMap(incrementInputs, activeCatalog),
+    [incrementInputs, activeCatalog]
   );
 
   const isCompleted = status === "completed";
   const isUpcoming = status === "upcoming";
   const badge = STATUS_BADGES[status] || STATUS_BADGES.upcoming;
   const hasPreviousExercises = Boolean(
-    previousWorkout && hasAnyExerciseValue(previousWorkout.exercises)
+    previousWorkout &&
+      hasAnyExerciseValue(previousWorkout.exercises, activeCatalog)
   );
 
   const estimatedCalories = useMemo(
-    () => calculateCaloriesBurned(exercises),
-    [exercises]
+    () => calculateCaloriesBurned(exercises, activeCatalog),
+    [exercises, activeCatalog]
   );
 
   const trimmedNotes = notes.trim();
   const savedNotes = (workoutRecord?.notes || "").trim();
   const hasNotesChanged = trimmedNotes !== savedNotes;
-  const hasExercisesChanged = !areExercisesEqual(
+  const hasExercisesChanged = !areNumberMapsEqual(
     exercises,
-    workoutRecord?.exercises
+    workoutRecord?.exercises,
+    activeCatalog
   );
-  const hasIncrementsChanged = !areIncrementsEqual(
+  const hasIncrementsChanged = !areNumberMapsEqual(
     increments,
-    workoutRecord?.increments
+    workoutRecord?.increments,
+    activeCatalog
   );
   const hasChanges =
     hasNotesChanged || hasExercisesChanged || hasIncrementsChanged;
@@ -257,9 +325,16 @@ export default function WorkoutModal({
       applyNextDayIncrement &&
       !hasUserEditedRef.current
     ) {
-      const parsedInc = parseInputMap(updatedMap);
+      const parsedInc = parseInputMap(updatedMap, activeCatalog);
       setExerciseInputs(
-        toInputMap(buildNextDayExercises(previousWorkout.exercises, parsedInc))
+        toInputMap(
+          buildNextDayExercises(
+            previousWorkout.exercises,
+            parsedInc,
+            activeCatalog
+          ),
+          activeCatalog
+        )
       );
     }
   };
@@ -281,17 +356,28 @@ export default function WorkoutModal({
 
     if (nextEnabled) {
       setExerciseInputs(
-        toInputMap(buildNextDayExercises(previousWorkout.exercises, increments))
+        toInputMap(
+          buildNextDayExercises(
+            previousWorkout.exercises,
+            increments,
+            activeCatalog
+          ),
+          activeCatalog
+        )
       );
     } else {
-      setExerciseInputs(toInputMap(sanitizeExercises(previousWorkout.exercises)));
+      setExerciseInputs(
+        toInputMap(
+          sanitizeExercisesForCatalog(previousWorkout.exercises, activeCatalog),
+          activeCatalog
+        )
+      );
     }
   };
 
-  const handleResetDefaultIncrements = () => {
-    const defaults = createDefaultIncrements();
-    const defaultMap = toIncrementInputMap(defaults);
-    setIncrementInputs(defaultMap);
+  const handleResetCatalogIncrements = () => {
+    const defaults = createIncrementsFromCatalog(activeCatalog);
+    setIncrementInputs(toIncrementInputMap(defaults, activeCatalog));
 
     if (
       !isCompleted &&
@@ -300,14 +386,27 @@ export default function WorkoutModal({
       !hasUserEditedRef.current
     ) {
       setExerciseInputs(
-        toInputMap(buildNextDayExercises(previousWorkout.exercises, defaults))
+        toInputMap(
+          buildNextDayExercises(
+            previousWorkout.exercises,
+            defaults,
+            activeCatalog
+          ),
+          activeCatalog
+        )
       );
     }
   };
 
   const handleMarkComplete = async () => {
     setJustCompleted(true);
-    await onComplete(selectedDate, trimmedNotes, exercises, increments);
+    await onComplete(
+      selectedDate,
+      trimmedNotes,
+      exercises,
+      increments,
+      activeCatalog
+    );
   };
 
   const handleUndo = async () => {
@@ -339,13 +438,11 @@ export default function WorkoutModal({
             onClick={(e) => e.stopPropagation()}
             className="relative max-h-[92dvh] w-full max-w-lg overflow-y-auto rounded-t-3xl border border-[#c8d8e4] bg-[#ffffff] p-4 pb-6 shadow-2xl sm:rounded-3xl sm:p-6"
           >
-            {/* Mobile bottom-sheet handle */}
             <div
               aria-hidden="true"
               className="mx-auto mb-3 h-1 w-10 rounded-full bg-[#c8d8e4] sm:hidden"
             />
 
-            {/* Subtle top accent band */}
             <div
               className={`pointer-events-none absolute inset-x-0 top-0 h-24 bg-gradient-to-b ${
                 isCompleted
@@ -431,7 +528,7 @@ export default function WorkoutModal({
                       <strong className="font-mono-num">
                         {progressedFromDate}
                       </strong>{" "}
-                      with next-day increments applied.
+                      with your daily increments applied.
                     </>
                   ) : (
                     <>
@@ -465,14 +562,14 @@ export default function WorkoutModal({
                       <FiCheck className="h-3.5 w-3.5 stroke-[2.5]" />
                     </motion.div>
                     <p className="text-xs font-semibold text-[#166534]">
-                      Session saved to MongoDB ({estimatedCalories} kcal burned).
+                      Session saved to your account ({estimatedCalories} kcal burned).
                     </p>
                   </div>
                 </motion.div>
               )}
             </AnimatePresence>
 
-            {/* Exercise Header + Next-day Increment Option Controls */}
+            {/* Exercise Header + Controls */}
             <div className="relative z-10 mt-4">
               <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2">
                 <span className="text-xs font-bold tracking-wide text-[#2b6777]">
@@ -493,7 +590,7 @@ export default function WorkoutModal({
                         }`}
                       >
                         <FiTrendingUp className="h-3 w-3" />
-                        Next-Day +Inc: {applyNextDayIncrement ? "ON" : "OFF"}
+                        +Inc: {applyNextDayIncrement ? "ON" : "OFF"}
                       </button>
                     )}
 
@@ -508,8 +605,20 @@ export default function WorkoutModal({
                       }`}
                     >
                       <FiSliders className="h-3 w-3" />
-                      Increment Numbers
+                      Increments
                     </button>
+
+                    {onOpenExerciseManager && (
+                      <button
+                        type="button"
+                        disabled={isMutating}
+                        onClick={onOpenExerciseManager}
+                        className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-[#c8d8e4] bg-[#ffffff] px-2 py-1 text-[11px] font-semibold text-[#2b6777] transition-colors hover:border-[#52ab98] hover:bg-[#c8d8e4]/25"
+                      >
+                        <FiEdit3 className="h-3 w-3 text-[#52ab98]" />
+                        Edit List
+                      </button>
+                    )}
                   </div>
                 )}
               </div>
@@ -526,19 +635,19 @@ export default function WorkoutModal({
                     <div className="rounded-2xl border border-[#c8d8e4] bg-[#f2f2f2] p-3">
                       <div className="mb-2 flex items-center justify-between gap-2">
                         <span className="text-[11px] font-bold text-[#2b6777]">
-                          Next-Day Increment Numbers
+                          Session Increment Numbers
                         </span>
                         <button
                           type="button"
-                          onClick={handleResetDefaultIncrements}
+                          onClick={handleResetCatalogIncrements}
                           className="cursor-pointer text-[11px] font-semibold text-[#52ab98] underline-offset-2 hover:text-[#2b6777] hover:underline"
                         >
-                          Reset (+1/+2/+5s)
+                          Reset to Plan
                         </button>
                       </div>
 
                       <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
-                        {EXERCISE_CONFIG.map((item) => (
+                        {activeCatalog.map((item) => (
                           <div
                             key={`inc-${item.key}`}
                             className="flex items-center justify-between gap-1.5 rounded-xl border border-[#c8d8e4] bg-[#ffffff] px-2.5 py-1.5"
@@ -559,7 +668,7 @@ export default function WorkoutModal({
                                 inputMode="numeric"
                                 placeholder="0"
                                 disabled={isMutating}
-                                value={incrementInputs[item.key]}
+                                value={incrementInputs[item.key] ?? ""}
                                 onFocus={() => handleIncrementFocus(item.key)}
                                 onChange={(e) =>
                                   handleIncrementTextChange(
@@ -585,10 +694,19 @@ export default function WorkoutModal({
 
               {/* Exercise Inputs Grid */}
               <div className="grid grid-cols-2 gap-2.5">
-                {EXERCISE_CONFIG.map((item) => {
+                {activeCatalog.map((item) => {
                   const rawInput = exerciseInputs[item.key] ?? "";
                   const numericValue = exercises[item.key] ?? 0;
-                  const stepDelta = increments[item.key] || item.defaultIncrement;
+                  const stepDelta =
+                    increments[item.key] ||
+                    item.increment ||
+                    (item.unit === "sec" ? 5 : 1);
+                  const factor = Number.isFinite(Number(item.calorieFactor))
+                    ? Number(item.calorieFactor)
+                    : item.unit === "sec"
+                      ? 0.07
+                      : 0.25;
+
                   return (
                     <div
                       key={item.key}
@@ -653,7 +771,7 @@ export default function WorkoutModal({
                       <div className="mt-1 flex items-center justify-between text-[10px] font-medium text-[#64748B]">
                         <span>{item.unit}</span>
                         <span className="font-mono-num text-[#52ab98]">
-                          ~{Math.round(numericValue * item.calorieFactor)} kcal
+                          ~{Math.round(numericValue * factor)} kcal
                         </span>
                       </div>
                     </div>
@@ -727,7 +845,7 @@ export default function WorkoutModal({
                       whileTap={{ scale: 0.98 }}
                       disabled={isMutating}
                       onClick={handleMarkComplete}
-                      className="inline-flex cursor-pointer items-center justify-center gap-2 rounded-xl bg-[#2b6777] px-4 py-2.5 text-sm font-semibold text-[#ffffff] shadow-md shadow-[#2b6777]/20 transition-colors hover:bg-[#225260] disabled:cursor-not-allowed disabled:opacity-50"
+                      className="inline-flex cursor-pointer items-center justify-center gap-2 rounded-xl bg-[#2b6777] px-4 py-2.5 text-sm font-semibold text-[#ffffff] shadow-md shadow-[#2b6777]/20 transition-colors hover:bg-[#52ab98] disabled:cursor-not-allowed disabled:opacity-50"
                     >
                       <FiSave className="h-4 w-4" />
                       Save Changes

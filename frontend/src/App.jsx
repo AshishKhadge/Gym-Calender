@@ -4,16 +4,23 @@ import {
   FiAlertCircle,
   FiChevronLeft,
   FiChevronRight,
+  FiLogOut,
   FiRefreshCw,
+  FiSliders,
 } from "react-icons/fi";
 import {
+  clearStoredToken,
+  fetchCurrentUser,
   fetchLatestWorkoutBefore,
   fetchWorkoutsByMonth,
+  getStoredToken,
   markWorkoutCompleted,
   undoWorkoutCompletion,
+  updateUserExerciseCatalog,
 } from "./api/workoutsApi";
-import { calculateCaloriesBurned } from "./utils/workoutExercises";
+import AuthPage from "./components/AuthPage";
 import CalendarDayCard from "./components/CalendarDayCard";
+import ExerciseManagerModal from "./components/ExerciseManagerModal";
 import StatsSection from "./components/StatsSection";
 import WorkoutModal from "./components/WorkoutModal";
 import {
@@ -29,6 +36,10 @@ import {
   getLocalTodayString,
   shiftMonth,
 } from "./utils/calendarUtils";
+import {
+  DEFAULT_EXERCISE_CATALOG,
+  calculateCaloriesBurned,
+} from "./utils/workoutExercises";
 
 const monthTransitionVariants = {
   enter: (direction) => ({
@@ -48,17 +59,23 @@ const monthTransitionVariants = {
 };
 
 export default function App() {
+  const [user, setUser] = useState(null);
+  const [isCheckingAuth, setIsCheckingAuth] = useState(() =>
+    Boolean(getStoredToken())
+  );
+
   const [todayStr, setTodayStr] = useState(() => getLocalTodayString());
   const [viewDate, setViewDate] = useState(() => getCurrentYearMonth());
   const [direction, setDirection] = useState(0);
 
   const [workoutsByDate, setWorkoutsByDate] = useState({});
-  const [isLoadingMonth, setIsLoadingMonth] = useState(true);
+  const [isLoadingMonth, setIsLoadingMonth] = useState(false);
   const [fetchError, setFetchError] = useState("");
   const [actionError, setActionError] = useState("");
 
   const [selectedDate, setSelectedDate] = useState(null);
   const [previousWorkout, setPreviousWorkout] = useState(null);
+  const [isExerciseManagerOpen, setIsExerciseManagerOpen] = useState(false);
   const [mutatingDates, setMutatingDates] = useState({});
   const mutatingRef = useRef(new Set());
 
@@ -67,6 +84,45 @@ export default function App() {
   const isCurrentMonthView =
     viewDate.year === currentSystemMonth.year &&
     viewDate.month === currentSystemMonth.month;
+
+  const userCatalog = useMemo(() => {
+    return Array.isArray(user?.exerciseCatalog) &&
+      user.exerciseCatalog.length > 0
+      ? user.exerciseCatalog
+      : DEFAULT_EXERCISE_CATALOG;
+  }, [user]);
+
+  // Verify existing JWT session on startup
+  useEffect(() => {
+    const token = getStoredToken();
+    if (!token) {
+      setIsCheckingAuth(false);
+      return;
+    }
+
+    let cancelled = false;
+    fetchCurrentUser()
+      .then((currentUser) => {
+        if (!cancelled) {
+          setUser(currentUser);
+        }
+      })
+      .catch(() => {
+        clearStoredToken();
+        if (!cancelled) {
+          setUser(null);
+        }
+      })
+      .finally(() => {
+        if (!cancelled) {
+          setIsCheckingAuth(false);
+        }
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   // Keep local todayStr fresh across midnight or tab reactivation
   useEffect(() => {
@@ -83,80 +139,106 @@ export default function App() {
     };
   }, []);
 
-  // Load workouts for the active month (plus contiguous prior months for accurate streak)
-  const loadMonthWorkouts = useCallback(async (monthKey) => {
-    setIsLoadingMonth(true);
+  const handleLogout = useCallback(() => {
+    clearStoredToken();
+    setUser(null);
+    setWorkoutsByDate({});
+    setSelectedDate(null);
+    setPreviousWorkout(null);
+    setIsExerciseManagerOpen(false);
     setFetchError("");
-
-    try {
-      const records = await fetchWorkoutsByMonth(monthKey);
-
-      setWorkoutsByDate((prev) => {
-        const next = { ...prev };
-        // Clear stale entries belonging to this month before hydrating fresh DB records
-        Object.keys(next).forEach((dateKey) => {
-          if (dateKey.startsWith(`${monthKey}-`)) {
-            delete next[dateKey];
-          }
-        });
-        records.forEach((record) => {
-          next[record.date] = record;
-        });
-        return next;
-      });
-    } catch (error) {
-      const message =
-        error?.response?.data?.error ||
-        error?.message ||
-        "Unable to load workouts from the server.";
-      setFetchError(message);
-    } finally {
-      setIsLoadingMonth(false);
-    }
+    setActionError("");
   }, []);
 
-  // Hydrate streak history from previous month(s) when viewing or initializing around today
-  const loadStreakContext = useCallback(async (currentTodayStr) => {
-    try {
-      const [y, m] = currentTodayStr.split("-").map(Number);
-      let cursor = shiftMonth(y, m, 0);
-      const collected = {};
+  // Load workouts for the active month for the logged-in user
+  const loadMonthWorkouts = useCallback(
+    async (monthKey) => {
+      if (!user) return;
+      setIsLoadingMonth(true);
+      setFetchError("");
 
-      // Fetch current month and check backwards across month boundaries only while streak continues
-      for (let i = 0; i < 6; i += 1) {
-        const key = formatMonthKey(cursor.year, cursor.month);
-        const records = await fetchWorkoutsByMonth(key);
-        records.forEach((record) => {
-          collected[record.date] = record;
+      try {
+        const records = await fetchWorkoutsByMonth(monthKey);
+
+        setWorkoutsByDate((prev) => {
+          const next = { ...prev };
+          Object.keys(next).forEach((dateKey) => {
+            if (dateKey.startsWith(`${monthKey}-`)) {
+              delete next[dateKey];
+            }
+          });
+          records.forEach((record) => {
+            next[record.date] = record;
+          });
+          return next;
         });
-
-        const firstOfMonth = `${key}-01`;
-        const hasFirstCompleted = collected[firstOfMonth]?.status === "completed";
-        if (!hasFirstCompleted) {
-          break;
+      } catch (error) {
+        if (error?.response?.status === 401) {
+          handleLogout();
+          return;
         }
-        cursor = shiftMonth(cursor.year, cursor.month, -1);
+        const message =
+          error?.response?.data?.error ||
+          error?.message ||
+          "Unable to load workouts from the server.";
+        setFetchError(message);
+      } finally {
+        setIsLoadingMonth(false);
       }
+    },
+    [user, handleLogout]
+  );
 
-      if (Object.keys(collected).length > 0) {
-        setWorkoutsByDate((prev) => ({ ...prev, ...collected }));
+  // Hydrate streak history across month boundaries
+  const loadStreakContext = useCallback(
+    async (currentTodayStr) => {
+      if (!user) return;
+      try {
+        const [y, m] = currentTodayStr.split("-").map(Number);
+        let cursor = shiftMonth(y, m, 0);
+        const collected = {};
+
+        for (let i = 0; i < 6; i += 1) {
+          const key = formatMonthKey(cursor.year, cursor.month);
+          const records = await fetchWorkoutsByMonth(key);
+          records.forEach((record) => {
+            collected[record.date] = record;
+          });
+
+          const firstOfMonth = `${key}-01`;
+          const hasFirstCompleted =
+            collected[firstOfMonth]?.status === "completed";
+          if (!hasFirstCompleted) {
+            break;
+          }
+          cursor = shiftMonth(cursor.year, cursor.month, -1);
+        }
+
+        if (Object.keys(collected).length > 0) {
+          setWorkoutsByDate((prev) => ({ ...prev, ...collected }));
+        }
+      } catch {
+        // Primary month loader handles errors
       }
-    } catch {
-      // Streak context errors are surfaced by the primary month loader
+    },
+    [user]
+  );
+
+  useEffect(() => {
+    if (user) {
+      loadMonthWorkouts(activeMonthKey);
     }
-  }, []);
+  }, [user, activeMonthKey, loadMonthWorkouts]);
 
   useEffect(() => {
-    loadMonthWorkouts(activeMonthKey);
-  }, [activeMonthKey, loadMonthWorkouts]);
+    if (user) {
+      loadStreakContext(todayStr);
+    }
+  }, [user, todayStr, loadStreakContext]);
 
+  // Resolve the most recent completed workout before selectedDate
   useEffect(() => {
-    loadStreakContext(todayStr);
-  }, [todayStr, loadStreakContext]);
-
-  // Resolve the most recent completed workout before selectedDate (including cross-month)
-  useEffect(() => {
-    if (!selectedDate) {
+    if (!user || !selectedDate) {
       setPreviousWorkout(null);
       return;
     }
@@ -196,13 +278,30 @@ export default function App() {
         }
       })
       .catch(() => {
-        // Fallback to local state if offline/transient failure
+        // Fallback to local state
       });
 
     return () => {
       isCancelled = true;
     };
-  }, [selectedDate, workoutsByDate]);
+  }, [user, selectedDate, workoutsByDate]);
+
+  const handleAuthSuccess = (authenticatedUser) => {
+    setWorkoutsByDate({});
+    setSelectedDate(null);
+    setPreviousWorkout(null);
+    setFetchError("");
+    setActionError("");
+    setUser(authenticatedUser);
+  };
+
+  const handleSaveExerciseCatalog = async (nextCatalog) => {
+    const data = await updateUserExerciseCatalog(nextCatalog);
+    setUser((prev) => ({
+      ...prev,
+      exerciseCatalog: data.exerciseCatalog,
+    }));
+  };
 
   const handlePrevMonth = () => {
     setDirection(-1);
@@ -247,7 +346,8 @@ export default function App() {
     dateStr,
     notes = "",
     exercises = {},
-    increments = {}
+    increments = {},
+    exerciseSnapshot = userCatalog
   ) => {
     if (dateStr > todayStr || mutatingRef.current.has(dateStr)) {
       return;
@@ -255,19 +355,19 @@ export default function App() {
 
     setActionError("");
     const previousRecord = workoutsByDate[dateStr];
-    const caloriesBurned = calculateCaloriesBurned(exercises);
+    const caloriesBurned = calculateCaloriesBurned(exercises, exerciseSnapshot);
 
     const optimisticRecord = {
       date: dateStr,
       status: "completed",
       exercises,
       increments,
+      exerciseSnapshot,
       caloriesBurned,
       notes,
       completedAt: previousRecord?.completedAt || new Date().toISOString(),
     };
 
-    // Optimistic UI update
     setWorkoutsByDate((prev) => ({
       ...prev,
       [dateStr]: optimisticRecord,
@@ -280,6 +380,7 @@ export default function App() {
         notes,
         exercises,
         increments,
+        exerciseSnapshot,
       });
       setWorkoutsByDate((prev) => ({
         ...prev,
@@ -287,7 +388,10 @@ export default function App() {
       }));
       setSelectedDate(null);
     } catch (error) {
-      // Rollback optimistic update on failure
+      if (error?.response?.status === 401) {
+        handleLogout();
+        return;
+      }
       setWorkoutsByDate((prev) => {
         const rolledBack = { ...prev };
         if (previousRecord) {
@@ -314,7 +418,6 @@ export default function App() {
     setActionError("");
     const previousRecord = workoutsByDate[dateStr];
 
-    // Optimistic UI update
     setWorkoutsByDate((prev) => {
       const next = { ...prev };
       delete next[dateStr];
@@ -326,7 +429,10 @@ export default function App() {
       await undoWorkoutCompletion(dateStr);
       setSelectedDate(null);
     } catch (error) {
-      // Rollback optimistic update on failure
+      if (error?.response?.status === 401) {
+        handleLogout();
+        return;
+      }
       if (previousRecord) {
         setWorkoutsByDate((prev) => ({
           ...prev,
@@ -374,6 +480,21 @@ export default function App() {
     : "upcoming";
   const isMutatingAny = Object.keys(mutatingDates).length > 0;
 
+  if (isCheckingAuth) {
+    return (
+      <div className="flex min-h-[100dvh] items-center justify-center bg-[#ffffff] text-[#2b6777]">
+        <div className="flex items-center gap-3 rounded-2xl border border-[#c8d8e4] bg-[#f2f2f2] px-5 py-3 text-sm font-semibold shadow-sm">
+          <span className="h-4 w-4 animate-spin rounded-full border-2 border-[#52ab98] border-t-transparent" />
+          Restoring your CalBreaker session...
+        </div>
+      </div>
+    );
+  }
+
+  if (!user) {
+    return <AuthPage onAuthSuccess={handleAuthSuccess} />;
+  }
+
   return (
     <div className="relative min-h-[100dvh] overflow-x-hidden bg-[#ffffff] text-[#2b6777]">
       {/* Subtle animated background ambient gradients */}
@@ -398,7 +519,7 @@ export default function App() {
         />
       </div>
 
-      {/* Main single-page container */}
+      {/* Main container */}
       <motion.main
         initial={{ opacity: 0, y: 16 }}
         animate={{ opacity: 1, y: 0 }}
@@ -406,9 +527,9 @@ export default function App() {
         className="relative z-10 mx-auto flex w-full max-w-6xl flex-col gap-4 px-2.5 py-4 sm:gap-6 sm:px-6 sm:py-8 lg:px-8"
       >
         {/* Top Navigation Header Bar (#2b6777 anchor) */}
-        <header className="flex items-center justify-between gap-2.5 rounded-2xl border border-[#2b6777]/15 bg-[#2b6777] px-3.5 py-3 text-[#ffffff] shadow-[0_12px_30px_-12px_rgba(43,103,119,0.45)] sm:rounded-3xl sm:px-5 sm:py-3.5">
+        <header className="flex flex-wrap items-center justify-between gap-2.5 rounded-2xl border border-[#2b6777]/15 bg-[#2b6777] px-3.5 py-3 text-[#ffffff] shadow-[0_12px_30px_-12px_rgba(43,103,119,0.45)] sm:rounded-3xl sm:px-5 sm:py-3.5">
           <div className="flex min-w-0 items-center gap-2.5 sm:gap-3.5">
-            <div className="h-11 w-11 shrink-0 sm:h-13 sm:w-13">
+            <div className="h-11 w-11 shrink-0 sm:h-12 sm:w-12">
               <img
                 src="/logo.png"
                 alt="CalBreaker logo"
@@ -420,13 +541,22 @@ export default function App() {
                 Cal<span className="text-[#c8d8e4]">Breaker</span>
               </h1>
               <p className="truncate text-[11px] text-[#c8d8e4] sm:text-sm">
-                Plan • Train • Track
+                Welcome, <span className="font-semibold text-[#ffffff]">{user.name}</span>
               </p>
             </div>
           </div>
 
-          <div className="flex shrink-0 items-center gap-2">
-            <div className="inline-flex items-center gap-1.5 rounded-full border border-[#c8d8e4]/30 bg-[#ffffff]/10 px-2.5 py-1 text-[11px] font-medium text-[#ffffff] backdrop-blur-md sm:gap-2 sm:px-3 sm:py-1.5 sm:text-xs">
+          <div className="flex shrink-0 items-center gap-1.5 sm:gap-2.5">
+            <button
+              type="button"
+              onClick={() => setIsExerciseManagerOpen(true)}
+              className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-[#c8d8e4]/35 bg-[#52ab98] px-2.5 py-1.5 text-[11px] font-bold text-[#ffffff] shadow-sm transition-colors hover:bg-[#ffffff] hover:text-[#2b6777] sm:px-3.5 sm:py-2 sm:text-xs"
+            >
+              <FiSliders className="h-3.5 w-3.5" />
+              <span className="hidden xs:inline sm:inline">Exercises</span>
+            </button>
+
+            <div className="hidden items-center gap-1.5 rounded-full border border-[#c8d8e4]/30 bg-[#ffffff]/10 px-2.5 py-1 text-[11px] font-medium text-[#ffffff] backdrop-blur-md sm:inline-flex sm:gap-2 sm:px-3 sm:py-1.5 sm:text-xs">
               <span
                 className={`h-2 w-2 rounded-full ${
                   fetchError
@@ -446,6 +576,16 @@ export default function App() {
                       : "Synced"}
               </span>
             </div>
+
+            <button
+              type="button"
+              onClick={handleLogout}
+              title="Log out"
+              className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-[#c8d8e4]/30 bg-[#ffffff]/10 px-2.5 py-1.5 text-[11px] font-semibold text-[#ffffff] transition-colors hover:bg-[#EF4444] hover:border-[#EF4444] sm:px-3 sm:py-2 sm:text-xs"
+            >
+              <FiLogOut className="h-3.5 w-3.5" />
+              <span className="hidden sm:inline">Logout</span>
+            </button>
           </div>
         </header>
 
@@ -672,11 +812,24 @@ export default function App() {
         status={selectedStatus}
         workoutRecord={selectedRecord}
         previousWorkout={previousWorkout}
+        userCatalog={userCatalog}
         isToday={selectedDate === todayStr}
         isMutating={selectedDate ? Boolean(mutatingDates[selectedDate]) : false}
         onClose={() => setSelectedDate(null)}
         onComplete={handleCompleteWorkout}
         onUndo={handleUndoWorkout}
+        onOpenExerciseManager={() => {
+          setSelectedDate(null);
+          setIsExerciseManagerOpen(true);
+        }}
+      />
+
+      {/* Personal Exercise & Increment Manager Modal */}
+      <ExerciseManagerModal
+        isOpen={isExerciseManagerOpen}
+        exerciseCatalog={userCatalog}
+        onClose={() => setIsExerciseManagerOpen(false)}
+        onSaveCatalog={handleSaveExerciseCatalog}
       />
     </div>
   );

@@ -1,14 +1,36 @@
 import Workout from "../models/Workout.js";
 import { isValidDateString, isValidMonth } from "../utils/dateUtils.js";
 import {
-  calculateCaloriesBurned,
-  sanitizeExercises,
-  sanitizeIncrements,
+  DEFAULT_EXERCISE_CATALOG,
+  calculateCaloriesFromCatalog,
+  sanitizeDynamicNumberMap,
+  sanitizeExerciseCatalog,
 } from "../utils/workoutUtils.js";
+
+const serializeWorkout = (doc) => {
+  if (!doc) return null;
+  const exercisesObj =
+    doc.exercises instanceof Map
+      ? Object.fromEntries(doc.exercises.entries())
+      : doc.exercises || {};
+  const incrementsObj =
+    doc.increments instanceof Map
+      ? Object.fromEntries(doc.increments.entries())
+      : doc.increments || {};
+
+  return {
+    ...doc,
+    exercises: exercisesObj,
+    increments: incrementsObj,
+    exerciseSnapshot: Array.isArray(doc.exerciseSnapshot)
+      ? doc.exerciseSnapshot
+      : [],
+  };
+};
 
 /**
  * GET /api/workouts?month=YYYY-MM
- * Returns actual MongoDB workout records for the requested month.
+ * Returns actual MongoDB workout records for the authenticated user and requested month.
  */
 export const getWorkoutsByMonth = async (req, res, next) => {
   try {
@@ -22,6 +44,7 @@ export const getWorkoutsByMonth = async (req, res, next) => {
     }
 
     const workouts = await Workout.find({
+      userId: req.userId,
       date: { $regex: `^${month}-` },
     })
       .sort({ date: 1 })
@@ -30,7 +53,7 @@ export const getWorkoutsByMonth = async (req, res, next) => {
     return res.status(200).json({
       success: true,
       month,
-      workouts,
+      workouts: workouts.map(serializeWorkout),
     });
   } catch (error) {
     return next(error);
@@ -39,7 +62,7 @@ export const getWorkoutsByMonth = async (req, res, next) => {
 
 /**
  * GET /api/workouts/latest?before=YYYY-MM-DD
- * Returns the most recent completed workout strictly before the given date.
+ * Returns the most recent completed workout strictly before the given date for the authenticated user.
  */
 export const getLatestWorkoutBeforeDate = async (req, res, next) => {
   try {
@@ -53,6 +76,7 @@ export const getLatestWorkoutBeforeDate = async (req, res, next) => {
     }
 
     const workout = await Workout.findOne({
+      userId: req.userId,
       date: { $lt: before },
       status: "completed",
     })
@@ -61,7 +85,7 @@ export const getLatestWorkoutBeforeDate = async (req, res, next) => {
 
     return res.status(200).json({
       success: true,
-      workout: workout || null,
+      workout: serializeWorkout(workout),
     });
   } catch (error) {
     return next(error);
@@ -70,11 +94,17 @@ export const getLatestWorkoutBeforeDate = async (req, res, next) => {
 
 /**
  * POST /api/workouts
- * Marks a selected date as completed (creates or updates the single record for that date).
+ * Marks a selected date as completed (creates or updates the single record for that user + date).
  */
 export const upsertWorkout = async (req, res, next) => {
   try {
-    const { date, notes = "", exercises = {}, increments = {} } = req.body ?? {};
+    const {
+      date,
+      notes = "",
+      exercises = {},
+      increments = {},
+      exerciseSnapshot,
+    } = req.body ?? {};
 
     if (!isValidDateString(date)) {
       return res.status(400).json({
@@ -90,19 +120,38 @@ export const upsertWorkout = async (req, res, next) => {
       });
     }
 
+    const userCatalog =
+      Array.isArray(req.user?.exerciseCatalog) &&
+      req.user.exerciseCatalog.length > 0
+        ? req.user.exerciseCatalog
+        : DEFAULT_EXERCISE_CATALOG;
+
+    const snapshot = Array.isArray(exerciseSnapshot)
+      ? sanitizeExerciseCatalog(exerciseSnapshot)
+      : userCatalog;
+
+    const sanitizedExercises = sanitizeDynamicNumberMap(exercises);
+    const sanitizedIncrements = sanitizeDynamicNumberMap(increments);
+    const caloriesBurned = calculateCaloriesFromCatalog(
+      sanitizedExercises,
+      snapshot
+    );
     const sanitizedNotes = notes.trim().slice(0, 500);
-    const sanitizedExercises = sanitizeExercises(exercises);
-    const sanitizedIncrements = sanitizeIncrements(increments);
-    const caloriesBurned = calculateCaloriesBurned(sanitizedExercises);
-    const existing = await Workout.findOne({ date }).lean();
+
+    const existing = await Workout.findOne({
+      userId: req.userId,
+      date,
+    }).lean();
 
     const workout = await Workout.findOneAndUpdate(
-      { date },
+      { userId: req.userId, date },
       {
         $set: {
+          userId: req.userId,
           status: "completed",
           exercises: sanitizedExercises,
           increments: sanitizedIncrements,
+          exerciseSnapshot: snapshot,
           caloriesBurned,
           notes: sanitizedNotes,
           completedAt: existing?.completedAt ?? new Date(),
@@ -117,7 +166,7 @@ export const upsertWorkout = async (req, res, next) => {
 
     return res.status(existing ? 200 : 201).json({
       success: true,
-      workout,
+      workout: serializeWorkout(workout),
     });
   } catch (error) {
     if (error?.code === 11000) {
@@ -132,7 +181,7 @@ export const upsertWorkout = async (req, res, next) => {
 
 /**
  * DELETE /api/workouts/:date
- * Removes/undoes the completion record for a specific YYYY-MM-DD date.
+ * Removes/undoes the completion record for a specific YYYY-MM-DD date for the authenticated user.
  */
 export const deleteWorkoutByDate = async (req, res, next) => {
   try {
@@ -145,7 +194,10 @@ export const deleteWorkoutByDate = async (req, res, next) => {
       });
     }
 
-    const deleted = await Workout.findOneAndDelete({ date }).lean();
+    const deleted = await Workout.findOneAndDelete({
+      userId: req.userId,
+      date,
+    }).lean();
 
     if (!deleted) {
       return res.status(404).json({
@@ -157,7 +209,7 @@ export const deleteWorkoutByDate = async (req, res, next) => {
     return res.status(200).json({
       success: true,
       date,
-      workout: deleted,
+      workout: serializeWorkout(deleted),
     });
   } catch (error) {
     return next(error);
