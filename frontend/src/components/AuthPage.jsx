@@ -339,7 +339,7 @@ export default function AuthPage({ onAuthSuccess }) {
                           maxLength={60}
                           value={name}
                           onChange={(e) => setName(e.target.value)}
-                          placeholder="Ashish Khadge"
+                          placeholder="Your Name"
                           className="w-full rounded-2xl border border-[#c8d8e4] bg-[#f2f2f2] py-2.5 pl-10 pr-3.5 text-base text-[#2b6777] placeholder-[#94A3B8] transition-colors focus:border-[#52ab98] focus:bg-[#ffffff] focus:outline-none sm:text-sm"
                         />
                       </div>
