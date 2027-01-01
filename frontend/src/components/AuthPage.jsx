@@ -141,6 +141,7 @@ export default function AuthPage({ onAuthSuccess }) {
     } catch (err) {
       setError(
         err?.response?.data?.error ||
+          err?.text ||
           err?.message ||
           "Unable to send OTP. Please try again."
       );
@@ -218,6 +219,7 @@ export default function AuthPage({ onAuthSuccess }) {
     } catch (err) {
       setError(
         err?.response?.data?.error ||
+          err?.text ||
           err?.message ||
           "Failed to resend OTP."
       );

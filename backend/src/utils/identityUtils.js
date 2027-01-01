@@ -9,7 +9,7 @@ export const normalizeMobileNumber = (rawInput, defaultCountryCode = "+91") => {
 
   let candidate = cleaned;
   if (!candidate.startsWith("+")) {
-    const digitsOnly = candidate.replace(/\D/g, "");
+    const digitsOnly = candidate.replace(/\D/g, "").replace(/^0+/, "");
     if (digitsOnly.length === 10) {
       candidate = `${defaultCountryCode}${digitsOnly}`;
     } else if (digitsOnly.length >= 8 && digitsOnly.length <= 15) {

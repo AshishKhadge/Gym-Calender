@@ -40,6 +40,9 @@ export const sendOtpViaReactEmailJS = async ({
     to_email: email,
     email,
     user_email: email,
+    recipient: email,
+    to: email,
+    reply_to: email,
     to_name: name || "CalBreaker User",
     name: name || "CalBreaker User",
     otp,
@@ -51,6 +54,13 @@ export const sendOtpViaReactEmailJS = async ({
     app_name: "CalBreaker",
   };
 
-  await emailjs.send(serviceId, templateId, templateParams, { publicKey });
-  return { deliveredVia: "emailjs" };
+  try {
+    await emailjs.send(serviceId, templateId, templateParams, { publicKey });
+    return { deliveredVia: "emailjs" };
+  } catch (err) {
+    const status = err?.status ? ` (${err.status})` : "";
+    const detail =
+      err?.text || err?.message || "Failed to send verification email via EmailJS.";
+    throw new Error(`EmailJS${status}: ${detail}`);
+  }
 };
