@@ -31,13 +31,20 @@ export const sendOtpViaReactEmailJS = async ({
     return { deliveredVia: "dev", devOtp: otp };
   }
 
+  const expiresAtText = new Date(Date.now() + 5 * 60 * 1000).toLocaleTimeString(
+    [],
+    { hour: "2-digit", minute: "2-digit" }
+  );
+
   const templateParams = {
     to_email: email,
     email,
+    user_email: email,
     to_name: name || "CalBreaker User",
     name: name || "CalBreaker User",
     otp,
     passcode: otp,
+    time: expiresAtText,
     mobile_number: mobileNumber,
     purpose:
       purpose === "register" ? "Account Registration" : "Login Verification",

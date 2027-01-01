@@ -473,10 +473,27 @@ export default function AuthPage({ onAuthSuccess }) {
                   </span>
                 </div>
                 <p className="mt-1 text-xs text-[#2b6777]/80">
-                  {isRegister
-                    ? "Enter the 6-digit OTP sent to "
-                    : "Credentials verified! Enter the 6-digit OTP sent to "}
-                  <strong className="font-mono-num">{maskedTarget}</strong>.
+                  {devOtpHint ? (
+                    <>
+                      EmailJS keys are empty in{" "}
+                      <code className="font-mono-num font-semibold">
+                        frontend/.env
+                      </code>
+                      , so no real email was sent. Use the Dev OTP below or add
+                      your EmailJS keys to send to{" "}
+                      <strong className="font-mono-num">{maskedTarget}</strong>.
+                    </>
+                  ) : isRegister ? (
+                    <>
+                      Enter the 6-digit OTP sent to{" "}
+                      <strong className="font-mono-num">{maskedTarget}</strong>.
+                    </>
+                  ) : (
+                    <>
+                      Credentials verified! Enter the 6-digit OTP sent to{" "}
+                      <strong className="font-mono-num">{maskedTarget}</strong>.
+                    </>
+                  )}
                 </p>
               </div>
 
