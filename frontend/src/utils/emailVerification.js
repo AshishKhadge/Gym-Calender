@@ -58,6 +58,7 @@ export const sendOtpViaReactEmailJS = async ({
     await emailjs.send(serviceId, templateId, templateParams, { publicKey });
     return { deliveredVia: "emailjs" };
   } catch (err) {
+    console.error("EmailJS send failed:", err?.status, err?.text, err);
     const status = err?.status ? ` (${err.status})` : "";
     const detail =
       err?.text || err?.message || "Failed to send verification email via EmailJS.";
