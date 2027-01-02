@@ -6,9 +6,7 @@ const getJwtSecret = () => {
 };
 
 export const signAuthToken = (userId) => {
-  return jwt.sign({ userId: String(userId), scope: "session" }, getJwtSecret(), {
-    expiresIn: "30d",
-  });
+  return jwt.sign({ userId: String(userId), scope: "session" }, getJwtSecret());
 };
 
 export const signLoginChallengeToken = (userId) => {

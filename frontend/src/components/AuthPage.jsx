@@ -19,6 +19,7 @@ import {
   resendLoginOtp,
   sendRegisterOtp,
   setStoredToken,
+  setStoredUser,
   verifyLoginOtp,
   verifyRegisterOtp,
 } from "../api/workoutsApi";
@@ -178,6 +179,7 @@ export default function AuthPage({ onAuthSuccess }) {
           });
 
       setStoredToken(response.token);
+      setStoredUser(response.user);
       onAuthSuccess(response.user);
     } catch (err) {
       setError(

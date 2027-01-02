@@ -14,7 +14,9 @@ import {
   fetchLatestWorkoutBefore,
   fetchWorkoutsByMonth,
   getStoredToken,
+  getStoredUser,
   markWorkoutCompleted,
+  setStoredUser,
   undoWorkoutCompletion,
   updateUserExerciseCatalog,
 } from "./api/workoutsApi";
@@ -59,9 +61,11 @@ const monthTransitionVariants = {
 };
 
 export default function App() {
-  const [user, setUser] = useState(null);
+  const [user, setUser] = useState(() =>
+    getStoredToken() ? getStoredUser() : null
+  );
   const [isCheckingAuth, setIsCheckingAuth] = useState(() =>
-    Boolean(getStoredToken())
+    Boolean(getStoredToken()) && !getStoredUser()
   );
 
   const [todayStr, setTodayStr] = useState(() => getLocalTodayString());
@@ -92,7 +96,7 @@ export default function App() {
       : DEFAULT_EXERCISE_CATALOG;
   }, [user]);
 
-  // Verify existing JWT session on startup
+  // Keep existing session active until explicit logout (refresh profile in background; only clear on 401)
   useEffect(() => {
     const token = getStoredToken();
     if (!token) {
@@ -105,12 +109,15 @@ export default function App() {
       .then((currentUser) => {
         if (!cancelled) {
           setUser(currentUser);
+          setStoredUser(currentUser);
         }
       })
-      .catch(() => {
-        clearStoredToken();
-        if (!cancelled) {
-          setUser(null);
+      .catch((error) => {
+        if (error?.response?.status === 401) {
+          clearStoredToken();
+          if (!cancelled) {
+            setUser(null);
+          }
         }
       })
       .finally(() => {
@@ -297,10 +304,14 @@ export default function App() {
 
   const handleSaveExerciseCatalog = async (nextCatalog) => {
     const data = await updateUserExerciseCatalog(nextCatalog);
-    setUser((prev) => ({
-      ...prev,
-      exerciseCatalog: data.exerciseCatalog,
-    }));
+    setUser((prev) => {
+      const updated = {
+        ...prev,
+        exerciseCatalog: data.exerciseCatalog,
+      };
+      setStoredUser(updated);
+      return updated;
+    });
   };
 
   const handlePrevMonth = () => {

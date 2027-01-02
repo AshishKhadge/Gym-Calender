@@ -4,6 +4,7 @@ const API_BASE_URL =
   import.meta.env.VITE_API_URL?.replace(/\/+$/, "") || "/api";
 
 const TOKEN_STORAGE_KEY = "calbreaker_auth_token";
+const USER_STORAGE_KEY = "calbreaker_auth_user";
 
 export const getStoredToken = () => {
   try {
@@ -23,9 +24,29 @@ export const setStoredToken = (token) => {
   }
 };
 
+export const getStoredUser = () => {
+  try {
+    const raw = window.localStorage.getItem(USER_STORAGE_KEY);
+    return raw ? JSON.parse(raw) : null;
+  } catch {
+    return null;
+  }
+};
+
+export const setStoredUser = (user) => {
+  try {
+    if (user) {
+      window.localStorage.setItem(USER_STORAGE_KEY, JSON.stringify(user));
+    }
+  } catch {
+    // Ignore storage errors
+  }
+};
+
 export const clearStoredToken = () => {
   try {
     window.localStorage.removeItem(TOKEN_STORAGE_KEY);
+    window.localStorage.removeItem(USER_STORAGE_KEY);
   } catch {
     // Ignore storage errors
   }
@@ -33,7 +54,7 @@ export const clearStoredToken = () => {
 
 const apiClient = axios.create({
   baseURL: API_BASE_URL,
-  timeout: 12000,
+  timeout: 20000,
   headers: {
     "Content-Type": "application/json",
   },
